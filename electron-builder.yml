@@ -1,0 +1,32 @@
+appId: com.nefo.pos
+productName: NEFO POS
+directories:
+  output: dist
+files:
+  - dist-electron/**/*
+  - dist-renderer/**/*
+  - prisma/schema.prisma
+  - prisma/migrations/**/*
+  - node_modules/.prisma/**/*
+  - node_modules/@prisma/client/**/*
+  - node_modules/@prisma/engines/**/*
+extraResources:
+  - from: assets/sounds
+    to: sounds
+  - from: node_modules/.prisma
+    to: app.asar.unpacked/node_modules/.prisma
+asar: true
+asarUnpack:
+  - node_modules/@prisma/engines/**
+  - node_modules/.prisma/client/*.node
+win:
+  target: nsis
+mac:
+  target: dmg
+  category: public.app-category.business
+linux:
+  target: AppImage
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true

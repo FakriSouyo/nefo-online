@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-electron/
+dist-renderer/
+dist-types/
+.tsbuildinfo
+*.tsbuildinfo
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+
+# Env
+.env
+.env.local
+
+# Logs
+npm-debug.log*
+
+# Prisma local DB (development)
+*.db
+*.db-journal
+prisma/dev.db
+release/

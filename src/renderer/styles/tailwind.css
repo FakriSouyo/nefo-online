@@ -1,0 +1,11 @@
+/*
+ * Tailwind entry for the renderer (Req 25.1, 25.2).
+ *
+ * The daisyUI `nefo` theme is registered in `tailwind.config.cjs` and applied
+ * via `data-theme="nefo"` on <html> in `index.html`. Component code MUST use
+ * theme tokens (e.g. `bg-primary`, `text-base-100`) rather than inline color
+ * literals — see the `no-restricted-syntax` rule in `.eslintrc.cjs`.
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

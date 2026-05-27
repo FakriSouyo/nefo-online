@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en" data-theme="nefo">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      Renderer Content-Security-Policy. Mirrors the header applied by the
+      Electron main process (`src/main/index.ts` § CSP_VALUE) so loading
+      `index.html` directly under the `file://` scheme retains the same
+      policy. `media-src 'self' file:` is required for the six interaction
+      sounds bundled under `assets/sounds/` (Req 24.2). See task 10.8 and
+      design §BrowserWindow Hardening. (Req 28.4, 28.5.)
+    -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: file:; media-src 'self' file:; script-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>NEFO POS</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.tsx"></script>
+  </body>
+</html>

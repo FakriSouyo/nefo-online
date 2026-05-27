@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src/preload",
+    "outDir": "dist-types/preload",
+    "lib": ["ES2022", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "paths": {
+      "@shared/*": ["src/shared/*"]
+    },
+    "baseUrl": "."
+  },
+  "include": ["src/preload/**/*"],
+  "references": [{ "path": "./tsconfig.shared.json" }]
+}

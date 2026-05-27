@@ -1,0 +1,21 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist-types/test",
+    "noEmit": true,
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "incremental": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node", "vitest/globals"],
+    "paths": {
+      "@shared/*": ["src/shared/*"]
+    },
+    "baseUrl": "."
+  },
+  "include": ["src/test/**/*", "src/**/*.test.ts", "src/**/*.test.tsx", "src/**/*.property.test.ts", "src/**/*.integration.test.ts"]
+}

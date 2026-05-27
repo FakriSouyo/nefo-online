@@ -1,0 +1,197 @@
+// NEFO POS — Prisma schema (design §Data Models).
+//
+// Models, indexes, audit fields, and snapshot columns mirror the canonical
+// schema in `.kiro/specs/nefo-pos/design.md` §Data Models. Money columns use
+// `Decimal` so totals never carry binary-float drift across aggregation.
+//
+// Note on enums: SQLite under Prisma does not support native `enum` types
+// (P1012). The design's `Role`, `OrderStatus`, `PaymentMethod`, and
+// `ExpenseCategory` enums are therefore stored as `String` columns whose
+// allowed values are constrained by the shared TypeScript enums in
+// `src/shared/domain/enums.ts` and the Zod schemas in
+// `src/main/ipc/schemas.ts` (Req 29.1, 29.3). The Renderer and Main process
+// continue to import those enum types as a single source of truth.
+//
+// The SQLite database file path is resolved at runtime by
+// `src/main/db/paths.ts` and injected as `DATABASE_URL=file:<path>` before
+// `prisma migrate deploy` runs (see `src/main/db/migrate.ts`).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL") // resolved at runtime to file:<appDataPath>/nefo.db
+}
+
+model User {
+  id            String   @id @default(cuid())
+  username      String   @unique
+  display_name  String?
+  password_hash String
+  role          String // Role: 'OWNER' | 'STAFF' (shared/domain/enums.ts)
+  active        Boolean  @default(true)
+  created_at    DateTime @default(now())
+  updated_at    DateTime @updatedAt
+
+  orders            Order[]   @relation("CashierOrders")
+  shifts            Shift[]
+  cancelledOrders   Order[]   @relation("CancelledByUser")
+  refundedOrders    Order[]   @relation("RefundedByUser")
+  confirmedPayments Payment[] @relation("ConfirmedByUser")
+
+  @@index([username])
+  @@map("users")
+}
+
+model MenuCategory {
+  id         String   @id @default(cuid())
+  name       String   @unique
+  sort_order Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  items MenuItem[]
+
+  @@map("menu_categories")
+}
+
+model MenuItem {
+  id          String   @id @default(cuid())
+  name        String
+  price       Decimal // 12,2 — enforced by app validation 0..999_999_999.99
+  category_id String
+  image_path  String? // relative to appData
+  active      Boolean  @default(true)
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  category    MenuCategory @relation(fields: [category_id], references: [id])
+  order_items OrderItem[]
+
+  @@index([category_id])
+  @@index([name])
+  @@map("menu_items")
+}
+
+model Order {
+  id             String   @id @default(cuid())
+  order_number   String   @unique
+  cashier_id     String
+  status         String   @default("PAID") // OrderStatus: 'PAID' | 'CANCELLED' | 'REFUNDED'
+  subtotal       Decimal
+  discount       Decimal  @default(0)
+  final_price    Decimal
+  payment_method String // PaymentMethod: 'CASH' | 'QRIS'
+  created_at     DateTime @default(now())
+
+  // Audit fields for cancel / refund (Req 12.6, 12.7).
+  cancelled_by String?
+  cancelled_at DateTime?
+  refunded_by  String?
+  refunded_at  DateTime?
+
+  cashier         User  @relation("CashierOrders", fields: [cashier_id], references: [id])
+  cancelledByUser User? @relation("CancelledByUser", fields: [cancelled_by], references: [id])
+  refundedByUser  User? @relation("RefundedByUser", fields: [refunded_by], references: [id])
+
+  items   OrderItem[]
+  payment Payment?
+
+  @@index([created_at])
+  @@index([cashier_id])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String  @id @default(cuid())
+  order_id           String
+  menu_item_id       String
+  menu_name_snapshot String // Req 9.2 — frozen at sale time
+  price_snapshot     Decimal // Req 9.2 — frozen at sale time
+  quantity           Int
+  note               String? // up to 200 chars (Req 7.7)
+
+  order     Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  menu_item MenuItem @relation(fields: [menu_item_id], references: [id])
+
+  @@index([order_id])
+  @@index([menu_item_id])
+  @@map("order_items")
+}
+
+model Payment {
+  id                  String   @id @default(cuid())
+  order_id            String   @unique
+  method              String // PaymentMethod: 'CASH' | 'QRIS'
+  cash_received       Decimal?
+  change_amount       Decimal?
+  qris_reference_note String?
+  confirmed_by        String
+  confirmed_at        DateTime @default(now())
+
+  order       Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  confirmedBy User  @relation("ConfirmedByUser", fields: [confirmed_by], references: [id])
+
+  @@map("payments")
+}
+
+model Expense {
+  id         String   @id @default(cuid())
+  category   String // ExpenseCategory: SALARY | INGREDIENTS | ... | OTHER
+  amount     Decimal
+  date       DateTime
+  note       String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([date])
+  @@index([category])
+  @@map("expenses")
+}
+
+model Shift {
+  id         String   @id @default(cuid())
+  user_id    String
+  date       DateTime
+  start_time String // "HH:mm"
+  end_time   String // "HH:mm"
+  note       String?
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user User @relation(fields: [user_id], references: [id])
+
+  @@index([user_id, date])
+  @@map("shifts")
+}
+
+model CafeEvent {
+  id          String   @id @default(cuid())
+  title       String
+  date        DateTime
+  description String?
+  created_at  DateTime @default(now())
+  updated_at  DateTime @updatedAt
+
+  @@index([date])
+  @@map("cafe_events")
+}
+
+model AppSettings {
+  id                        Int      @id @default(1) // singleton row
+  cafe_name                 String   @default("NEFO Cafe")
+  cafe_address              String   @default("")
+  cafe_phone                String   @default("")
+  qris_image_path           String?
+  default_printer_name      String?
+  receipt_paper_size        String   @default("80mm") // "58mm" | "80mm"
+  auto_print_after_payment  Boolean  @default(true)
+  receipt_copy_count        Int      @default(1)
+  enable_interaction_sounds Boolean  @default(true) // Req 24, Sound_Setting
+  updated_at                DateTime @updatedAt
+
+  @@map("app_settings")
+}
