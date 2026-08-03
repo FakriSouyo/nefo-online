@@ -12,8 +12,8 @@ const watch = process.argv.includes('--watch');
 
 /** @type {import('esbuild').BuildOptions} */
 const options = {
-  entryPoints: [path.join(root, 'src/main/index.ts')],
-  outfile: path.join(root, 'dist-electron/main/index.js'),
+  entryPoints: [path.join(root, 'src/main', process.env.NEFO_SUPABASE_MODE === '1' ? 'supabase-main.ts' : 'index.ts')],
+  outfile: path.join(root, 'dist-electron/main', process.env.NEFO_SUPABASE_MODE === '1' ? 'supabase.js' : 'index.js'),
   bundle: true,
   platform: 'node',
   format: 'cjs',

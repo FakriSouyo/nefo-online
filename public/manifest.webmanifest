@@ -1,0 +1,12 @@
+{
+  "name": "NEFO F&B",
+  "short_name": "NEFO",
+  "description": "NEFO F&B point of sale",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6faff",
+  "theme_color": "#1677bd",
+  "icons": [
+    { "src": "/nefo-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

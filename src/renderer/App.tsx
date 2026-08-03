@@ -21,6 +21,8 @@ import { RouterProvider } from 'react-router-dom';
 
 import { router } from './routes';
 import { ToastHost } from './components/ToastHost';
+import { isSupabaseConfigured } from './lib/supabase';
+import { SupabaseApp } from './supabase/SupabaseApp';
 
 /**
  * Single shared `QueryClient`. The defaults match the offline-first
@@ -49,6 +51,10 @@ const queryClient = new QueryClient({
 });
 
 export function App(): JSX.Element {
+  if (isSupabaseConfigured) {
+    return <SupabaseApp />;
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />

@@ -1,0 +1,476 @@
+'use client';
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import { AlertTriangle, BarChart3, Banknote, Bell, CheckCircle2, ChevronDown, CreditCard, Download, FileSpreadsheet, Info, LayoutDashboard, LogOut, Package, ReceiptText, Search, Settings2, ShoppingBag, Trash2, Trophy, UserRound, UtensilsCrossed, X, XCircle } from 'lucide-react';
+import { supabase } from './supabase';
+import { InventoryManager } from './inventory-manager';
+import { MenuCogsManager } from './menu-cogs-manager';
+import { useSensoryUI } from '@/components/ui/sensory-ui/config/provider';
+import type { SoundRole } from '@/components/ui/sensory-ui/config/sound-roles';
+import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/sensory-ui/alert-dialog';
+import { ImageCropDialog } from '@/components/ui/image-crop-dialog';
+
+type View = 'dashboard' | 'pos' | 'history' | 'stock' | 'menu' | 'reports' | 'profile';
+type Category = { id: number; name: string };
+type Product = { id: number; name: string; selling_price: number | string; emoji: string; category_id: number | null; cogs?: number | string };
+type Ingredient = { id: number; name: string; unit: string; current_stock: number | string; minimum_stock: number | string; average_cost: number | string };
+type Order = { id: number; order_number: string; total: number | string; status: string; created_at: string };
+type CartLine = Product & { quantity: number };
+type Profile = { full_name: string; role: string; gender: string | null; phone: string | null; avatar_path: string | null };
+type Notification = { id: number; type: string; title: string; body: string | null; ingredient_id: number | null; is_read: boolean; created_at: string };
+type OrderItem = { order_id: number; product_name: string; quantity: number; unit_price: number | string; cogs_at_sale: number | string; orders: { status: string; created_at: string } | null };
+type Payment = { order_id: number; method: string };
+type Purchase = { id: number; purchased_at: string; input_quantity: number | string; input_unit: string; total_price: number | string; note: string | null; ingredients: { name: string } | null };
+type ToastItem = { id: number; kind: 'success' | 'warning' | 'error' | 'info'; title: string; body?: string };
+type SoundKind = 'tap' | 'navigate' | 'success' | 'warning' | 'error' | 'info';
+const money = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value);
+
+const SOUND_ROLES: Record<SoundKind, SoundRole> = { tap: 'interaction.tap', navigate: 'navigation.forward', success: 'notification.success', warning: 'notification.warning', error: 'notification.error', info: 'notification.info' };
+
+export default function Home(): React.ReactElement {
+  const [session, setSession] = useState<Session | null>(null); const [ready, setReady] = useState(false); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<View>('dashboard'); const [categories, setCategories] = useState<Category[]>([]); const [products, setProducts] = useState<Product[]>([]); const [ingredients, setIngredients] = useState<Ingredient[]>([]); const [orders, setOrders] = useState<Order[]>([]); const [waitingOrders, setWaitingOrders] = useState<Order[]>([]); const [profile, setProfile] = useState<Profile | null>(null); const [notifications, setNotifications] = useState<Notification[]>([]); const [orderItems, setOrderItems] = useState<OrderItem[]>([]); const [payments, setPayments] = useState<Payment[]>([]); const [purchases, setPurchases] = useState<Purchase[]>([]); const [target, setTarget] = useState(0);
+  const [selectedCategory, setSelectedCategory] = useState<number | null>(null); const [search, setSearch] = useState(''); const [cart, setCart] = useState<CartLine[]>([]); const [cartOpen, setCartOpen] = useState(false); const [method, setMethod] = useState<'cash' | 'qris'>('cash'); const [cash, setCash] = useState(''); const [saving, setSaving] = useState(false); const [notifOpen, setNotifOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastId = useRef(0); const notifiedLow = useRef(new Set<number>());
+  const { playSound } = useSensoryUI();
+  const play = useCallback((kind: SoundKind, volume = 0.55) => { void playSound(SOUND_ROLES[kind], { volume }); }, [playSound]);
+
+  useEffect(() => { if (!supabase) { setReady(true); return; } void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true); }); const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next)); return () => data.subscription.unsubscribe(); }, []);
+  const pushToast = useCallback((kind: ToastItem['kind'], title: string, body?: string) => {
+    const id = ++toastId.current;
+    setToasts((list) => [...list.slice(-2), { id, kind, title, body }]);
+    window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 4800);
+  }, []);
+  const refresh = useCallback(async (): Promise<void> => { if (!supabase || !session) return; const [a, b, c, d, e, f, g, h, i, j, k] = await Promise.all([supabase.from('categories').select('id,name').order('sort_order'), supabase.from('products').select('id,name,selling_price,emoji,category_id,cogs').eq('active', true).order('name'), supabase.from('ingredients').select('id,name,unit,current_stock,minimum_stock,average_cost').order('name'), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'paid').order('created_at', { ascending: false }).limit(50), supabase.from('profiles').select('full_name,role,gender,phone,avatar_path').eq('id', session.user.id).maybeSingle(), supabase.from('notifications').select('id,type,title,body,ingredient_id,is_read,created_at').order('created_at', { ascending: false }).limit(20), supabase.from('order_items').select('order_id,product_name,quantity,unit_price,cogs_at_sale,orders(status,created_at)').limit(1000), supabase.from('outlet_settings').select('daily_revenue_target').eq('id', true).maybeSingle(), supabase.from('payments').select('order_id,method'), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'waiting').order('created_at', { ascending: false }), supabase.from('stock_purchases').select('id,purchased_at,input_quantity,input_unit,total_price,note,ingredients(name)').order('purchased_at', { ascending: false })]); setCategories((a.data ?? []) as Category[]); setProducts((b.data ?? []) as Product[]); setIngredients((c.data ?? []) as Ingredient[]); setOrders((d.data ?? []) as Order[]); setProfile(e.data as Profile | null); setNotifications((f.data ?? []) as Notification[]); setOrderItems((g.data ?? []) as unknown as OrderItem[]); setTarget((h.data?.daily_revenue_target ?? 0) as number); setPayments((i.data ?? []) as Payment[]); setWaitingOrders((j.data ?? []) as Order[]); setPurchases((k.data ?? []) as unknown as Purchase[]); const firstError = [a, b, c, d, e, f, g, h, i, j, k].find((r) => r.error)?.error?.message; if (firstError) setError(firstError); }, [session]);
+  useEffect(() => { if (refresh) void refresh(); }, [refresh]);
+  useEffect(() => {
+    const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
+    const lowIds = new Set(low.map((x) => x.id));
+    for (const x of low) { if (!notifiedLow.current.has(x.id)) { notifiedLow.current.add(x.id); pushToast('warning', 'Stok menipis', `${x.name} tersisa ${x.current_stock} ${x.unit}. Segera restock.`); } }
+    for (const id of notifiedLow.current) if (!lowIds.has(id)) notifiedLow.current.delete(id);
+  }, [ingredients, pushToast]);
+  const visible = useMemo(() => products.filter((item) => (selectedCategory === null || item.category_id === selectedCategory) && item.name.toLowerCase().includes(search.toLowerCase())), [products, selectedCategory, search]); const total = cart.reduce((sum, line) => sum + Number(line.selling_price) * line.quantity, 0); const cashValue = Number(cash.replace(/\D/g, '')) || 0; const revenue = orders.reduce((sum, order) => sum + Number(order.total), 0); const cogsPaid = orderItems.filter((item) => item.orders?.status === 'paid').reduce((sum, item) => sum + Number(item.cogs_at_sale), 0); const profit = revenue - cogsPaid; const unread = notifications.filter((n) => !n.is_read).length;
+  function navigate(next: View): void { play('tap'); setView(next); setCartOpen(false); }
+  function add(product: Product): void { play('tap'); setCart((current) => current.some((line) => line.id === product.id) ? current.map((line) => line.id === product.id ? { ...line, quantity: line.quantity + 1 } : line) : [...current, { ...product, quantity: 1 }]); }
+  function changeQty(id: number, step: number): void { play('tap'); setCart((current) => current.flatMap((line) => line.id !== id ? [line] : line.quantity + step > 0 ? [{ ...line, quantity: line.quantity + step }] : [])); }
+  async function login(event: React.FormEvent): Promise<void> { event.preventDefault(); if (!supabase) return; setError(null); const { error: failure } = await supabase.auth.signInWithPassword({ email, password }); if (failure) { play('error'); setError('Email atau password tidak valid.'); } }
+  async function checkout(): Promise<void> { if (!supabase || !cart.length || (method === 'cash' && cashValue < total)) return; setSaving(true); setError(null); const orderNumber = `NEFO-${Date.now()}`; const { error: failure } = await supabase.rpc('checkout_order', { p_order_number: orderNumber, p_items: cart.map((line) => ({ product_id: line.id, quantity: line.quantity })), p_method: method, p_cash_received: method === 'cash' ? cashValue : null, p_discount: 0 }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('success', 'Pembayaran berhasil', `${orderNumber} · ${method.toUpperCase()} · ${money(total)}`); setCart([]); setCash(''); setCartOpen(false); void refresh(); }
+  async function saveWaitingOrder(): Promise<void> { if (!supabase || !cart.length) return; setSaving(true); setError(null); const orderNumber = `NEFO-${Date.now()}`; const { error: failure } = await supabase.rpc('create_waiting_order', { p_order_number: orderNumber, p_items: cart.map((line) => ({ product_id: line.id, quantity: line.quantity })), p_discount: 0 }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('info', 'Pesanan disimpan sebagai tunggu', `${orderNumber} · ${money(total)}`); setCart([]); setCash(''); setCartOpen(false); void refresh(); }
+  async function payWaitingOrder(order: Order, paymentMethod: 'cash' | 'qris', received?: number): Promise<void> { if (!supabase || (paymentMethod === 'cash' && (received ?? 0) < Number(order.total))) return; setSaving(true); setError(null); const { error: failure } = await supabase.rpc('pay_waiting_order', { p_order_id: order.id, p_method: paymentMethod, p_cash_received: paymentMethod === 'cash' ? received : null }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('success', 'Pembayaran berhasil', `${order.order_number} · ${paymentMethod.toUpperCase()}`); void refresh(); }
+  async function cancelWaitingOrder(order: Order): Promise<void> { if (!supabase || !window.confirm(`Batalkan ${order.order_number}? Stok bahan akan dikembalikan.`)) return; setSaving(true); setError(null); const { error: failure } = await supabase.rpc('cancel_waiting_order', { p_order_id: order.id }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('info'); pushToast('info', 'Pesanan tunggu dibatalkan', order.order_number); void refresh(); }
+  async function markRead(id: number): Promise<void> { if (!supabase) return; await supabase.from('notifications').update({ is_read: true }).eq('id', id); void refresh(); }
+  async function saveTarget(value: number): Promise<void> { if (!supabase) return; const { error: failure } = await supabase.from('outlet_settings').update({ daily_revenue_target: value }).eq('id', true); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('success', 'Target disimpan'); void refresh(); }
+  async function deleteOrder(order: Order): Promise<void> { if (!supabase) return; const { error: failure } = await supabase.rpc('delete_order', { p_order_id: order.id }); if (failure) { play('error'); setError(failure.message); return; } play('info'); pushToast('info', 'Transaksi dihapus', order.order_number); void refresh(); }
+  if (!ready) return <main className="grid min-h-screen place-items-center bg-[#f6faff]"><span className="sensory-label animate-pulse">MEMUAT NEFO...</span></main>;
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return <main className="grid min-h-screen place-items-center p-6 text-center">Konfigurasi Supabase belum tersedia.</main>;
+  if (!session) return <Login email={email} password={password} error={error} setEmail={setEmail} setPassword={setPassword} login={login} />;
+  const nav = [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { id: 'pos', label: 'POS', icon: ShoppingBag }, { id: 'history', label: 'Riwayat', icon: ReceiptText }, { id: 'stock', label: 'Stok', icon: Package }, { id: 'menu', label: 'Menu & COGS', icon: UtensilsCrossed }, { id: 'reports', label: 'Laporan', icon: BarChart3 }] as const;
+  const avatarUrl = supabase && profile?.avatar_path ? supabase.storage.from('profilepicture').getPublicUrl(profile.avatar_path).data.publicUrl : null;
+  const initials = (profile?.full_name ?? session.user.email ?? '?').slice(0, 2).toUpperCase();
+  const bellButton = (
+    <button onClick={() => { play('tap'); setNotifOpen((o) => !o); }} className="sensory-button-outline relative"><Bell className="size-4" />{unread > 0 && <span className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-[#1784cb] text-[9px] font-bold text-white">{unread}</span>}</button>
+  );
+  const profileActions = (
+    <div className="flex items-center gap-2">
+      {bellButton}
+      <button onClick={() => navigate('profile')} className="sensory-button-outline lg:hidden"><UserRound className="size-4" /><span className="hidden max-w-28 truncate sm:inline">{profile?.full_name ?? session.user.email}</span></button>
+      <button onClick={() => void supabase?.auth.signOut()} className="sensory-button-outline lg:hidden">KELUAR</button>
+    </div>
+  );
+  const sidebarNav = (
+    <nav className="flex-1 space-y-1 p-3">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" />{label}</button>)}</nav>
+  );
+  return (
+    <main className="min-h-screen bg-[#f6faff] pb-14 text-slate-900">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-[#cfe4f5] bg-white lg:flex">
+        <div className="border-b border-[#cfe4f5] px-5 py-4">
+          <b className="block text-2xl leading-none tracking-tighter text-[#1784cb]">NEFO</b>
+          <span className="font-mono text-[9px] tracking-[.22em]">F&B OPERATIONS</span>
+        </div>
+        {sidebarNav}
+        <div className="border-t border-[#cfe4f5] p-3">
+          <div className="flex items-center gap-3 rounded-none bg-[#f1f8fe] p-3">
+            <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-[#1784cb] font-black text-white">{avatarUrl ? <img className="size-full object-cover" src={avatarUrl} alt="" /> : initials}</span>
+            <div className="min-w-0 flex-1">
+              <b className="block truncate text-sm">{profile?.full_name ?? session.user.email}</b>
+              <p className="font-mono text-[9px] uppercase tracking-widest text-[#1784cb]">{(profile?.role ?? '-')}</p>
+            </div>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <button onClick={() => navigate('profile')} className="sensory-button-outline"><Settings2 className="size-3.5" />PROFIL</button>
+            <button onClick={() => void supabase?.auth.signOut()} className="sensory-button-outline text-red-600 hover:border-red-500"><LogOut className="size-3.5" />KELUAR</button>
+          </div>
+        </div>
+      </aside>
+      <div className="lg:pl-60">
+        <header className="sticky top-0 z-20 border-b border-[#cfe4f5] bg-white/95 backdrop-blur relative">
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <button onClick={() => navigate('dashboard')} className="lg:hidden">
+              <b className="block text-2xl leading-none tracking-tighter text-[#1784cb]">NEFO</b>
+              <span className="font-mono text-[9px] tracking-[.22em]">F&B OPERATIONS</span>
+            </button>
+            <nav className="hidden gap-1 md:flex lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'sensory-button' : 'sensory-button-outline'}><Icon className="size-3.5" />{label}</button>)}</nav>
+            <div className="flex gap-2">{profileActions}</div>
+          </div>
+          {notifOpen && <NotificationDropdown notifications={notifications} markRead={markRead} close={() => setNotifOpen(false)} />}
+        </header>
+        <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+          {view === 'dashboard' && <DashboardView revenue={revenue} cogs={cogsPaid} profit={profit} orders={orders} ingredients={ingredients} products={products} />}
+          {view === 'pos' && <PosView categories={categories} products={visible} selected={selectedCategory} setSelected={setSelectedCategory} search={search} setSearch={setSearch} add={add} />}
+          {view === 'history' && <HistoryView orders={orders} waitingOrders={waitingOrders} orderItems={orderItems} payments={payments} onDelete={deleteOrder} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} saving={saving} />}
+          {view === 'stock' && <InventoryManager />}
+          {view === 'menu' && <MenuCogsManager />}
+          {view === 'reports' && <ReportsView orders={orders} orderItems={orderItems} purchases={purchases} ingredients={ingredients} target={target} setTarget={setTarget} saveTarget={saveTarget} />}
+          {view === 'profile' && <ProfileView session={session} profile={profile} onSaved={() => void refresh()} />}
+        </div>
+      </div>
+      {view === 'pos' && (
+        <>
+          <div className="hidden lg:block fixed right-[max(1.5rem,calc((100vw-95rem)/2))] top-[5.5rem] w-[340px]">
+            <Cart cart={cart} total={total} method={method} setMethod={setMethod} cash={cash} setCash={setCash} cashValue={cashValue} saving={saving} changeQty={changeQty} checkout={checkout} saveWaitingOrder={saveWaitingOrder} waitingOrders={waitingOrders} orderItems={orderItems} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} play={play} clear={() => setCart([])} close={() => setCartOpen(false)} />
+          </div>
+          {cart.length > 0 && <button onClick={() => { play('tap'); setCartOpen(true); }} className="fixed bottom-16 right-4 z-20 flex items-center gap-2 border-2 border-[#1784cb] bg-white px-4 py-2.5 shadow-lg lg:hidden"><span className="grid size-5 place-items-center rounded-full bg-[#1784cb] font-mono text-[10px] font-bold text-white">{cart.reduce((n, x) => n + x.quantity, 0)}</span><span className="sensory-label hidden sm:block">TOTAL</span><b className="text-lg text-[#1784cb]">{money(total)}</b><ShoppingBag className="text-[#1784cb]" /></button>}
+          {cartOpen && <div className="fixed inset-0 z-30 bg-slate-950/25 lg:hidden"><div className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-auto bg-white p-5"><Cart cart={cart} total={total} method={method} setMethod={setMethod} cash={cash} setCash={setCash} cashValue={cashValue} saving={saving} changeQty={changeQty} checkout={checkout} saveWaitingOrder={saveWaitingOrder} waitingOrders={waitingOrders} orderItems={orderItems} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} play={play} clear={() => setCart([])} close={() => setCartOpen(false)} /></div></div>}
+        </>
+      )}
+      <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-[#cfe4f5] bg-white lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex flex-1 flex-col items-center gap-1 py-2 text-[9px] font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-400'}`}><Icon className="size-4" />{label}</button>)}</nav>
+      <ToastHost toasts={toasts} onClose={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
+      {error && <p className="fixed right-4 bottom-20 z-40 max-w-sm border-l-4 border-red-500 bg-white p-3 text-sm text-red-600 shadow">{error}</p>}
+    </main>
+  );
+}
+
+function ToastHost({ toasts, onClose }: { toasts: ToastItem[]; onClose: (id: number) => void }): React.ReactElement {
+  return <>{toasts.map((t, index) => <ToastCard key={t.id} toast={t} index={index} onClose={() => onClose(t.id)} />)}</>;
+}
+
+function ToastCard({ toast, index, onClose }: { toast: ToastItem; index: number; onClose: () => void }): React.ReactElement {
+  const config = { success: { icon: CheckCircle2, color: 'text-green-600' }, warning: { icon: AlertTriangle, color: 'text-amber-500' }, error: { icon: XCircle, color: 'text-red-600' }, info: { icon: Info, color: 'text-[#1784cb]' } } as const;
+  const { icon: Icon, color } = config[toast.kind];
+  return (
+    <AlertDialog open onOpenChange={(open) => { if (!open) onClose(); }} sound={SOUND_ROLES[toast.kind]} closeSound={false} volume={0.7}>
+      <AlertDialogContent overlayClassName="bg-transparent pointer-events-none" className="left-auto right-4 top-auto -translate-x-0 -translate-y-0 border-[#1784cb] p-4" style={{ bottom: 16 + index * 124 }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2 text-sm"><Icon className={`size-5 ${color}`} />{toast.title}</AlertDialogTitle>
+          {toast.body && <AlertDialogDescription className="pl-7 text-xs">{toast.body}</AlertDialogDescription>}
+          <div className="flex justify-end"><AlertDialogAction onClick={onClose} className="mt-2 px-3 py-1.5 text-xs">OK</AlertDialogAction></div>
+        </AlertDialogHeader>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+function Login(props: { email: string; password: string; error: string | null; setEmail: (v: string) => void; setPassword: (v: string) => void; login: (e: React.FormEvent) => Promise<void> }): React.ReactElement {
+  return (
+    <main className="grid min-h-screen bg-[#f6faff] p-5 sm:place-items-center">
+      <form onSubmit={(e) => void props.login(e)} className="grid w-full max-w-4xl overflow-hidden sensory-surface sm:grid-cols-2">
+        <section className="bg-[#1784cb] p-10 text-white">
+          <p className="font-mono text-xs tracking-[.2em]">NEFO F&B / SECURE POS</p>
+          <h1 className="mt-12 text-5xl font-black leading-none">Feel the<br /><span className="text-blue-200">difference.</span></h1>
+          <p className="mt-6 max-w-sm text-sm leading-6 text-blue-100">Satu workspace aman untuk transaksi, stok, COGS, dan laporan outlet.</p>
+        </section>
+        <section className="p-10">
+          <p className="sensory-label text-[#1784cb]">AKSES KARYAWAN</p>
+          <h2 className="mt-3 text-3xl font-black">Masuk ke NEFO</h2>
+          <label className="mt-8 block text-xs font-bold">EMAIL<input className="mt-2 w-full border border-[#cfe4f5] p-3 outline-[#1784cb]" type="email" value={props.email} onChange={(e) => props.setEmail(e.target.value)} required /></label>
+          <label className="mt-4 block text-xs font-bold">PASSWORD<input className="mt-2 w-full border border-[#cfe4f5] p-3 outline-[#1784cb]" type="password" value={props.password} onChange={(e) => props.setPassword(e.target.value)} required /></label>
+          {props.error && <p className="mt-4 text-sm text-red-600">{props.error}</p>}
+          <button className="sensory-button mt-7 w-full">MASUK KE POS</button>
+        </section>
+      </form>
+    </main>
+  );
+}
+
+function PosView({ categories, products, selected, setSelected, search, setSearch, add }: { categories: Category[]; products: Product[]; selected: number | null; setSelected: (id: number | null) => void; search: string; setSearch: (v: string) => void; add: (p: Product) => void }): React.ReactElement {
+  return (
+    <section className="pr-0 lg:pr-[365px]">
+      <p className="sensory-label text-[#1784cb]">OUTLET UTAMA / POS</p>
+      <h1 className="mt-2 text-3xl font-black">BUAT PESANAN</h1>
+      <label className="mt-6 flex items-center gap-2 border-y border-[#cfe4f5] py-4"><Search className="size-4 text-[#1784cb]" /><input className="w-full bg-transparent outline-none" placeholder="Cari menu..." value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+      <div className="my-5 flex gap-1.5 overflow-x-auto pb-1"><button onClick={() => setSelected(null)} className={`${selected === null ? 'sensory-button' : 'sensory-button-outline'} shrink-0 whitespace-nowrap px-3 py-2 text-[10px]`}>SEMUA</button>{categories.map((c) => <button key={c.id} onClick={() => setSelected(c.id)} className={`${selected === c.id ? 'sensory-button' : 'sensory-button-outline'} shrink-0 whitespace-nowrap px-3 py-2 text-[10px]`}>{c.name}</button>)}</div>
+      <div className="grid grid-cols-2 gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-3">{products.map((p) => <button key={p.id} onClick={() => add(p)} className="group min-h-40 bg-white p-4 text-left hover:bg-[#eff8ff]"><div className="flex justify-between"><span className="grid size-10 place-items-center bg-[#f1f8fe] text-2xl">{p.emoji}</span><span className="text-xl text-[#1784cb]">+</span></div><b className="mt-7 block text-sm">{p.name}</b><span className="mt-2 block text-sm font-black text-[#1784cb]">{money(Number(p.selling_price))}</span></button>)}</div>
+      {products.length === 0 && <p className="sensory-surface p-8 text-center text-sm text-slate-500">Belum ada menu aktif untuk ditampilkan.</p>}
+    </section>
+  );
+}
+
+function Cart({ cart, total, method, setMethod, cash, setCash, cashValue, saving, changeQty, checkout, saveWaitingOrder, waitingOrders, orderItems, onPayWaiting, onCancelWaiting, play, clear, close }: { cart: CartLine[]; total: number; method: 'cash' | 'qris'; setMethod: (m: 'cash' | 'qris') => void; cash: string; setCash: (v: string) => void; cashValue: number; saving: boolean; changeQty: (id: number, step: number) => void; checkout: () => Promise<void>; saveWaitingOrder: () => Promise<void>; waitingOrders: Order[]; orderItems: OrderItem[]; onPayWaiting: (order: Order, method: 'cash' | 'qris', received?: number) => Promise<void>; onCancelWaiting: (order: Order) => Promise<void>; play: (kind: SoundKind) => void; clear: () => void; close: () => void }): React.ReactElement {
+  return (
+    <aside className="sensory-surface flex min-h-[420px] flex-col p-5">
+      <header className="flex justify-between border-b border-[#cfe4f5] pb-4">
+        <div><p className="sensory-label text-[#1784cb]">PESANAN AKTIF</p><h2 className="mt-1 text-xl font-black">KERANJANG</h2></div>
+        <div className="flex gap-2"><button className="sensory-button-outline lg:hidden" onClick={close}><X className="size-3" /></button><button className="sensory-button-outline" onClick={clear}>HAPUS</button></div>
+      </header>
+      <div className="flex-1 py-3">{cart.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Pilih menu untuk memulai pesanan.</p> : cart.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#e3f0fa] py-3"><div><b className="text-sm">{x.name}</b><p className="text-xs text-[#1784cb]">{money(Number(x.selling_price))}</p></div><div className="flex items-center gap-2"><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, -1)}>-</button><b>{x.quantity}</b><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, 1)}>+</button></div></div>)}</div>
+      <footer className="border-t-2 border-[#1784cb] pt-4">
+        <div className="flex justify-between"><span className="sensory-label">TOTAL</span><b className="text-2xl text-[#1784cb]">{money(total)}</b></div>
+        <div className="mt-4 grid grid-cols-2 gap-2"><button className={method === 'cash' ? 'sensory-button' : 'sensory-button-outline'} onClick={() => { play('tap'); setMethod('cash'); }}>CASH</button><button className={method === 'qris' ? 'sensory-button' : 'sensory-button-outline'} onClick={() => { play('tap'); setMethod('qris'); }}>QRIS</button></div>
+        {method === 'cash' && <div className="mt-3"><div className="flex items-center gap-2"><input className="min-w-0 flex-1 border border-[#cfe4f5] p-3" inputMode="numeric" placeholder="Uang diterima" value={cash} onChange={(e) => setCash(e.target.value)} /><button className="sensory-button-outline shrink-0 px-3 py-3 text-xs" onClick={() => { play('tap'); setCash(String(total)); }}>UANG PAS</button></div>
+          <div className="mt-2 grid grid-cols-5 gap-1">{[5000, 10000, 20000, 50000, 100000].map((denom) => <button key={denom} className="sensory-button-outline px-0 py-1.5 font-mono text-[10px]" onClick={() => { play('tap'); setCash(String(cashValue + denom)); }}>{denom / 1000}K</button>)}</div></div>}
+        {method === 'cash' && cashValue > 0 && <p className="mt-2 text-xs">Kembalian: <b>{money(Math.max(0, cashValue - total))}</b></p>}
+        <div className="mt-5 grid grid-cols-2 gap-2"><button disabled={!cart.length || saving} onClick={() => void saveWaitingOrder()} className="sensory-button-outline">SIMPAN TUNGGU</button><button disabled={!cart.length || saving || (method === 'cash' && cashValue < total)} onClick={() => void checkout()} className="sensory-button">{saving ? 'MEMPROSES...' : 'BAYAR SEKARANG'}</button></div>
+        {waitingOrders.length > 0 && <div className="mt-5 border-t border-[#cfe4f5] pt-4"><p className="sensory-label text-amber-600">PESANAN TUNGGU ({waitingOrders.length})</p><div className="mt-2 max-h-96 space-y-2 overflow-auto">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div></div>}
+      </footer>
+    </aside>
+  );
+}
+
+function DataView({ title, subtitle, headers, rows }: { title: string; subtitle: string; headers: string[]; rows: string[][] }): React.ReactElement {
+  return (
+    <section>
+      <p className="sensory-label text-[#1784cb]">OPERASIONAL</p>
+      <h1 className="mt-2 text-3xl font-black">{title}</h1>
+      <p className="mt-2 text-sm text-slate-500">{subtitle}</p>
+      <div className="sensory-surface mt-7 overflow-auto">
+        <table className="w-full min-w-[550px] text-left text-sm">
+          <thead className="border-b border-[#cfe4f5] font-mono text-[10px] tracking-widest text-slate-500"><tr>{headers.map((h) => <th key={h} className="p-4">{h}</th>)}</tr></thead>
+          <tbody>{rows.length ? rows.map((row, i) => <tr key={i} className="border-b border-[#eff6fb] last:border-0">{row.map((cell, j) => <td key={j} className="p-4">{cell}</td>)}</tr>) : <tr><td className="p-8 text-center text-slate-400" colSpan={headers.length}>Belum ada data.</td></tr>}</tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function WaitingOrderPayment({ order, items, saving, onPay, onCancel }: { order: Order; items: OrderItem[]; saving: boolean; onPay: (order: Order, method: 'cash' | 'qris', received?: number) => Promise<void>; onCancel: (order: Order) => Promise<void> }): React.ReactElement {
+  const [method, setMethod] = useState<'cash' | 'qris'>('cash'); const [cash, setCash] = useState(''); const [details, setDetails] = useState(false); const total = Number(order.total); const received = Number(cash.replace(/\D/g, '')) || 0;
+  return <div className="border border-amber-300 bg-amber-50 p-3"><div className="flex items-start justify-between gap-2"><div><b className="block text-xs">{order.order_number}</b><span className="font-mono text-[10px] text-slate-500">{new Date(order.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span></div><b className="text-sm text-amber-700">{money(total)}</b></div><button onClick={() => setDetails((open) => !open)} className="mt-2 text-xs font-bold text-[#1784cb]">{details ? 'SEMBUNYIKAN DETAIL' : `LIHAT DETAIL (${items.length} ITEM)`}</button>{details && <div className="mt-2 border-y border-amber-200 py-2 text-xs">{items.length === 0 ? <p className="text-slate-500">Detail item belum dimuat.</p> : items.map((item, index) => <div key={index} className="flex justify-between gap-2 py-1"><span>{item.quantity} x {item.product_name}</span><span>{money(Number(item.unit_price) * item.quantity)}</span></div>)}</div>}<div className="mt-2 grid grid-cols-2 gap-1"><button onClick={() => setMethod('cash')} className={method === 'cash' ? 'sensory-button py-1.5 text-[10px]' : 'sensory-button-outline py-1.5 text-[10px]'}>CASH</button><button onClick={() => setMethod('qris')} className={method === 'qris' ? 'sensory-button py-1.5 text-[10px]' : 'sensory-button-outline py-1.5 text-[10px]'}>QRIS</button></div>{method === 'cash' && <div className="mt-2"><div className="flex gap-1"><input className="min-w-0 flex-1 border border-amber-200 bg-white p-2 text-xs" inputMode="numeric" placeholder="Uang diterima" value={cash} onChange={(event) => setCash(event.target.value)} /><button onClick={() => setCash(String(total))} className="sensory-button-outline px-2 py-1 text-[10px]">PAS</button></div><div className="mt-1 grid grid-cols-5 gap-1">{[5000, 10000, 20000, 50000, 100000].map((value) => <button key={value} onClick={() => setCash(String(received + value))} className="sensory-button-outline px-0 py-1 text-[9px]">{value / 1000}K</button>)}</div>{received > 0 && <p className="mt-1 text-[10px]">Kembalian: <b>{money(Math.max(0, received - total))}</b></p>}</div>}<div className="mt-2 grid grid-cols-2 gap-1"><button disabled={saving} onClick={() => void onCancel(order)} className="border border-red-300 bg-white py-1.5 text-[10px] font-bold text-red-600">BATALKAN</button><button disabled={saving || (method === 'cash' && received < total)} onClick={() => void onPay(order, method, method === 'cash' ? received : undefined)} className="sensory-button py-1.5 text-[10px]">SELESAIKAN</button></div></div>;
+}
+
+function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, onPayWaiting, onCancelWaiting, saving }: { orders: Order[]; waitingOrders: Order[]; orderItems: OrderItem[]; payments: Payment[]; onDelete: (order: Order) => Promise<void>; onPayWaiting: (order: Order, method: 'cash' | 'qris', received?: number) => Promise<void>; onCancelWaiting: (order: Order) => Promise<void>; saving: boolean }): React.ReactElement {
+  const [expanded, setExpanded] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Order | null>(null);
+  const paidItems = orderItems.filter((it) => it.orders?.status === 'paid');
+  const byOrder = useMemo(() => { const map = new Map<number, OrderItem[]>(); for (const it of paidItems) { const list = map.get(it.order_id) ?? []; list.push(it); map.set(it.order_id, list); } return map; }, [paidItems]);
+  const leaderboard = useMemo(() => { const map = new Map<string, { qty: number; revenue: number }>(); for (const it of paidItems) { const cur = map.get(it.product_name) ?? { qty: 0, revenue: 0 }; cur.qty += it.quantity; cur.revenue += Number(it.unit_price) * it.quantity; map.set(it.product_name, cur); } return [...map.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 5); }, [paidItems]);
+  const maxQty = Math.max(1, ...leaderboard.map(([, v]) => v.qty));
+  const methodOf = (orderId: number) => payments.find((p) => p.order_id === orderId)?.method ?? 'cash';
+  return (
+    <section>
+      <p className="sensory-label text-[#1784cb]">OUTLET UTAMA / RIWAYAT</p>
+      <h1 className="mt-2 text-3xl font-black">RIWAYAT TRANSAKSI</h1>
+      <p className="mt-2 text-sm text-slate-500">{orders.length} transaksi berbayar · produk terlaris dari {orders.length} transaksi.</p>
+      {waitingOrders.length > 0 && <article className="mt-6 border border-amber-300 bg-amber-50 p-5"><p className="sensory-label text-amber-700">MENUNGGU PEMBAYARAN</p><h2 className="mt-1 font-black">{waitingOrders.length} pesanan belum dibayar</h2><div className="mt-4 grid gap-3 md:grid-cols-2">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div></article>}
+      <article className="sensory-surface mt-7 p-5">
+        <p className="sensory-label">PRODUK TERLARIS</p>
+        <div className="mt-4 space-y-4">{leaderboard.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Belum ada penjualan tercatat.</p> : leaderboard.map(([name, v], index) => (
+          <div key={name} className="flex items-center gap-3">
+            <span className="grid size-8 shrink-0 place-items-center bg-[#f1f8fe] text-sm font-black text-[#1784cb]">{index === 0 ? <Trophy className="size-4 text-amber-500" /> : index + 1}</span>
+            <div className="min-w-0 flex-1"><div className="flex items-baseline justify-between gap-2"><b className="truncate text-sm">{name}</b><span className="shrink-0 font-mono text-[10px] text-slate-500">{v.qty} terjual · {money(v.revenue)}</span></div><div className="mt-1.5 h-2 bg-[#eef5fc]"><div className="h-full bg-[#1784cb]" style={{ width: `${Math.round((v.qty / maxQty) * 100)}%` }} /></div></div>
+          </div>
+        ))}</div>
+      </article>
+      <div className="sensory-surface mt-6 overflow-auto">
+        <table className="w-full min-w-[760px] text-left text-sm">
+          <thead className="border-b border-[#cfe4f5] font-mono text-[10px] tracking-widest text-slate-500"><tr><th className="p-4">WAKTU</th><th className="p-4">PESANAN</th><th className="p-4">ITEM</th><th className="p-4">METODE</th><th className="p-4 text-right">TOTAL</th><th className="p-4" /></tr></thead>
+          <tbody>{orders.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi.</td></tr> : orders.map((order) => { const items = byOrder.get(order.id) ?? []; const open = expanded === order.id; return (
+            <Fragment key={order.id}>
+              <tr className="border-b border-[#eff6fb] last:border-0">
+                <td className="p-4 font-mono text-xs">{new Date(order.created_at).toLocaleString('id-ID', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                <td className="p-4 font-bold">{order.order_number}</td>
+                <td className="p-4"><button onClick={() => setExpanded(open ? null : order.id)} className="inline-flex items-center gap-1 rounded-none border border-[#cfe4f5] px-2 py-1 text-xs font-bold hover:border-[#1784cb] hover:text-[#1784cb]">{items.length} item <ChevronDown className={`size-3 transition-transform ${open ? 'rotate-180' : ''}`} /></button></td>
+                <td className="p-4">{methodOf(order.id) === 'cash' ? <span className="inline-flex items-center gap-1 border border-[#1784cb]/40 bg-[#eaf6fe] px-2 py-1 font-mono text-[10px] font-bold text-[#1784cb]"><Banknote className="size-3" />CASH</span> : <span className="inline-flex items-center gap-1 border border-emerald-600/40 bg-emerald-50 px-2 py-1 font-mono text-[10px] font-bold text-emerald-700"><CreditCard className="size-3" />QRIS</span>}</td>
+                <td className="p-4 text-right font-black text-[#1784cb]">{money(Number(order.total))}</td>
+                <td className="p-4 text-right"><button aria-label={`Hapus ${order.order_number}`} onClick={() => setConfirmDelete(order)} className="sensory-button-outline px-2 text-red-600 hover:border-red-500"><Trash2 className="size-3.5" /></button></td>
+              </tr>
+              {open && <tr className="border-b border-[#eff6fb] bg-[#f8fbff]"><td className="p-4" colSpan={6}><div className="space-y-1">{items.length === 0 ? <p className="text-xs text-slate-400">Detail item tidak tersedia.</p> : items.map((it, i) => <div key={i} className="flex items-center justify-between gap-3 text-xs"><span className="min-w-0 truncate">{it.quantity} × {it.product_name}</span><span className="shrink-0 font-mono">{money(Number(it.unit_price) * it.quantity)}</span></div>)}</div></td></tr>}
+            </Fragment>
+          ); })}</tbody>
+        </table>
+      </div>
+      {confirmDelete !== null && <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4"><div className="w-full max-w-md bg-white p-5 shadow-2xl sm:border-2 sm:border-[#1784cb]"><div className="flex items-center justify-between border-b border-[#cfe4f5] pb-4"><div><p className="sensory-label text-[#1784cb]">HAPUS TRANSAKSI</p><h2 className="mt-1 text-xl font-black">Hapus transaksi?</h2></div><button onClick={() => setConfirmDelete(null)} className="sensory-button-outline p-2"><X className="size-4" /></button></div><p className="mt-4 text-sm text-slate-600">Data transaksi {confirmDelete.order_number} beserta pergerakan stok akan dihapus permanen. Tindakan ini tidak dapat dibatalkan.</p><div className="mt-5 grid grid-cols-2 gap-2"><button onClick={() => setConfirmDelete(null)} className="sensory-button-outline">BATAL</button><button onClick={() => { void onDelete(confirmDelete); setConfirmDelete(null); }} className="bg-red-600 px-3 py-2 font-bold text-white hover:bg-red-700">HAPUS</button></div></div></div>}
+    </section>
+  );
+}
+
+function DashboardView({ revenue, cogs, profit, orders, ingredients, products }: { revenue: number; cogs: number; profit: number; orders: Order[]; ingredients: Ingredient[]; products: Product[] }): React.ReactElement {
+  const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
+  return (
+    <section>
+      <p className="sensory-label text-[#1784cb]">OUTLET UTAMA / DASHBOARD</p>
+      <h1 className="mt-2 text-3xl font-black">RINGKASAN BISNIS</h1>
+      <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Metric label="PENDAPATAN TERCATAT" value={money(revenue)} />
+        <Metric label="HPP / COGS" value={money(cogs)} />
+        <Metric label="LABA KOTOR" value={money(profit)} accent />
+        <Metric label="TRANSAKSI" value={String(orders.length)} />
+      </div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className="sensory-surface p-5">
+          <p className="sensory-label">STOK MENIPIS</p>
+          <div className="mt-3">{low.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex justify-between border-b border-[#eff6fb] py-3 text-sm last:border-0"><span className="font-bold">{x.name}</span><span className="font-mono text-[#1784cb]">{x.current_stock} {x.unit}</span></div>)}</div>
+        </div>
+        <div className="sensory-surface p-5">
+          <p className="sensory-label">MENU TERDAFTAR</p>
+          <b className="mt-3 block text-3xl text-[#1784cb]">{products.length}</b>
+          <p className="mt-1 text-sm text-slate-500">Produk aktif di katalog POS.</p>
+        </div>
+      </div>
+      <div className="mt-6"><DataView title="TRANSAKSI TERAKHIR" subtitle="5 pesanan berbayar terbaru." headers={['ORDER', 'WAKTU', 'TOTAL']} rows={orders.slice(0, 5).map((o) => [o.order_number, new Date(o.created_at).toLocaleString('id-ID'), money(Number(o.total))])} /></div>
+    </section>
+  );
+}
+
+function ReportsView({ orders, orderItems, purchases, ingredients, target, setTarget, saveTarget }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; ingredients: Ingredient[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void> }): React.ReactElement {
+  const [now, setNow] = useState(() => new Date());
+  const [selectedDay, setSelectedDay] = useState(() => new Date().toLocaleDateString('en-CA'));
+  useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(timer); }, []);
+  const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
+  const dayKey = (iso: string) => new Date(iso).toLocaleDateString('en-CA');
+  const today = now.toLocaleDateString('en-CA');
+  useEffect(() => { setSelectedDay(today); }, [today]);
+  const daily = new Map<string, { count: number; sales: number; cogs: number }>();
+  for (const o of orders) { const k = dayKey(o.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); daily.set(k, d); }
+  for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = dayKey(it.orders.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); daily.set(k, d); }
+  const rows = [...daily.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ day: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
+  const todayRow = rows.find((r) => r.day === today); const todaySales = todayRow?.sales ?? 0; const todayCogs = todayRow?.cogs ?? 0; const todayProfit = todaySales - todayCogs; const todayMargin = todaySales > 0 ? Math.round((todayProfit / todaySales) * 100) : 0; const goalPct = target > 0 ? Math.min(100, Math.round((todaySales / target) * 100)) : 0;
+  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedPurchases = purchases.filter((purchase) => purchase.purchased_at === selectedDay); const selectedExpense = selectedPurchases.reduce((sum, purchase) => sum + Number(purchase.total_price), 0); const simpleProfit = selectedSales - selectedExpense;
+  const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return dayKey(d.toISOString()); }); const maxSales = Math.max(1, ...days.map((d) => daily.get(d)?.sales ?? 0));
+  return (
+    <section>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div><p className="sensory-label text-[#1784cb]">Operasional · LIVE DATABASE</p><h1 className="mt-1 text-3xl font-black">DASHBOARD OUTLET</h1></div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex border border-[#cfe4f5]"><button className="sensory-button rounded-none">Harian</button><button className="sensory-button-outline rounded-none">Bulanan</button></div>
+          <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>TANGGAL</span><input max={today} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} /></label>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={() => { const csv = ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
+            <button onClick={() => window.print()} className="sensory-button-outline"><FileSpreadsheet className="size-3.5" /> PDF</button>
+          </div>
+        </div>
+      </div>
+      <article className="mt-6 border border-[#cfe4f5] bg-white p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-bold">TARGET PENJUALAN HARI INI</h2><p className="font-mono text-[10px] text-slate-500">{now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}<span className="mx-1">·</span><span className="text-[#1784cb]">{now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></p></div>
+        <div className="mt-4 flex flex-wrap items-end gap-3"><label className="font-mono text-[10px] text-slate-500">GOAL (Rp)<input min="0" className="mt-1 block w-40 border border-[#cfe4f5] p-2 text-sm" type="number" value={target || ''} onChange={(e) => setTarget(Number(e.target.value))} /></label><button onClick={() => void saveTarget(target)} className="sensory-button">Simpan goal</button></div>
+        <div className="mt-4"><div className="mb-1 flex justify-between font-mono text-[10px]"><span>{money(todaySales)} / {money(target)}</span><span>{goalPct}%</span></div><div className="h-3 overflow-hidden bg-zinc-100"><div className="h-full bg-[#1784cb] transition-all" style={{ width: `${goalPct}%` }} /></div></div>
+      </article>
+      <div className="mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-4">
+        <ReportMetric label="PENJUALAN HARI INI" value={money(todaySales)} />
+        <ReportMetric label="PROFIT (TABEL)" value={money(todayProfit)} />
+        <ReportMetric label="COGS (TABEL)" value={money(todayCogs)} />
+        <ReportMetric label="MARGIN" value={`${todayMargin}%`} />
+      </div>
+      <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
+        <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN HARIAN</h2></div>
+        <table className="w-full min-w-[640px] text-left text-xs">
+          <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
+          <tbody>{rows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : rows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+        </table>
+      </article>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
+        <article className="print-hide border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">GRAFIK HARIAN (7 HARI)</h2><div className="mt-6 flex h-44 items-end justify-between gap-2 border-b border-[#cfe4f5] sm:gap-3">{days.map((d) => { const sales = daily.get(d)?.sales ?? 0; return <div key={d} className="flex flex-1 flex-col items-center gap-2"><i className="w-full bg-[#1784cb]" style={{ height: `${Math.max(4, Math.round((sales / maxSales) * 160))}px` }} /><span className="font-mono text-[8px] sm:text-[9px]">{d.slice(8)}</span></div>; })}</div></article>
+        <article className="border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">BAHAN MENIPIS</h2>{low.length === 0 ? <p className="py-8 text-center text-xs text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#cfe4f5] py-4"><div><p className="text-xs font-bold">{x.name}</p><p className="font-mono text-[10px] text-zinc-500">{x.current_stock} {x.unit} · min. {x.minimum_stock}</p></div><span className="bg-[#fff1f1] px-2 py-1 font-mono text-[9px] text-[#dc2626]">MENIPIS</span></div>)}</article>
+      </div>
+      <article className="sensory-surface mt-6 p-5">
+        <p className="sensory-label text-[#1784cb]">RANGKUMAN TOTAL PENDAPATAN</p>
+        <h2 className="mt-1 text-xl font-black">RINGKASAN KEUANGAN</h2>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TRANSAKSI</p><b className="mt-1 block text-2xl text-slate-900">{rows.reduce((n, r) => n + r.count, 0)}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENDAPATAN</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(rows.reduce((n, r) => n + r.sales, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL COGS</p><b className="mt-1 block text-2xl text-slate-900">{money(rows.reduce((n, r) => n + r.cogs, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PROFIT</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(rows.reduce((n, r) => n + r.profit, 0))}</b></div>
+        </div>
+      </article>
+      <article className="mt-6 border-2 border-[#1784cb] bg-white p-5">
+        <p className="sensory-label text-[#1784cb]">SIMPLE MODE · {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        <h2 className="mt-1 text-xl font-black">PROFIT HARIAN SEDERHANA</h2>
+        <p className="mt-2 text-sm text-slate-500">Pendapatan transaksi dibayar dikurangi pembelian bahan pada tanggal yang dipilih.</p>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="sensory-label">PENDAPATAN</p><b className="mt-2 block text-xl text-[#1784cb]">{money(selectedSales)}</b></div><div className="border border-red-200 bg-red-50 p-4"><p className="sensory-label text-red-600">BELANJA BAHAN</p><b className="mt-2 block text-xl text-red-700">{money(selectedExpense)}</b></div><div className={`border p-4 ${simpleProfit >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}><p className="sensory-label">PROFIT SIMPLE</p><b className={`mt-2 block text-xl ${simpleProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money(simpleProfit)}</b></div></div>
+        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PEMBELIAN BAHAN</p><h3 className="mt-1 font-bold">{selectedPurchases.length} pembelian pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedPurchases.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pembelian bahan pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedPurchases.map((purchase) => <div key={purchase.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{purchase.ingredients?.name ?? 'Bahan'}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{purchase.input_quantity} {purchase.input_unit}{purchase.note ? ` · ${purchase.note}` : ''}</p></div><b className="shrink-0 text-red-700">{money(Number(purchase.total_price))}</b></div>)}</div></div>
+      </article>
+    </section>
+  );
+}
+
+function ReportMetric({ label, value }: { label: string; value: string }): React.ReactElement {
+  return <article className="bg-white p-5"><p className="font-mono text-[10px] text-slate-500">{label}</p><p className="mt-4 text-xl font-black text-[#1784cb]">{value}</p></article>;
+}
+
+function Metric({ label, value, accent }: { label: string; value: string; accent?: boolean }): React.ReactElement {
+  return <div className="sensory-surface p-5"><p className="sensory-label">{label}</p><b className={`mt-3 block text-2xl ${accent ? 'text-[#1784cb]' : 'text-slate-900'}`}>{value}</b></div>;
+}
+
+function NotificationDropdown({ notifications, markRead, close }: { notifications: Notification[]; markRead: (id: number) => Promise<void>; close: () => void }): React.ReactElement {
+  return (
+    <>
+      <button aria-label="Tutup notifikasi" onClick={close} className="fixed inset-0 z-30 cursor-default" />
+      <div className="absolute right-4 top-16 z-40 w-[min(100vw-2rem,22rem)] border-2 border-[#1784cb] bg-white shadow-xl sm:right-6">
+        <div className="flex items-center justify-between border-b border-[#cfe4f5] bg-[#1784cb] px-4 py-3 text-white">
+          <div><p className="font-mono text-[9px] uppercase tracking-widest opacity-80">Pusat notifikasi</p><h2 className="font-black">NOTIFIKASI</h2></div>
+          <button onClick={close} className="grid size-9 place-items-center text-white hover:bg-white/15"><X className="size-4" /></button>
+        </div>
+        <div className="max-h-80 overflow-y-auto">
+          {notifications.length === 0 ? <p className="p-8 text-center text-xs text-slate-400">Belum ada notifikasi.</p> : notifications.map((n) => (
+            <button key={n.id} type="button" onClick={() => void markRead(n.id)} className={`w-full border-b border-[#cfe4f5] px-4 py-3 text-left transition-colors last:border-0 hover:bg-[#eff8ff] ${n.is_read ? 'opacity-60' : ''}`}>
+              <p className="text-xs font-bold">{n.title}</p>
+              {n.body && <p className="mt-1 font-mono text-[10px] text-zinc-500">{n.body}</p>}
+              <p className="mt-1 font-mono text-[9px] text-slate-400">{new Date(n.created_at).toLocaleString('id-ID')}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+function ProfileView({ session, profile, onSaved }: { session: Session; profile: Profile | null; onSaved: () => void }): React.ReactElement {
+  const [fullName, setFullName] = useState(profile?.full_name ?? ''); const [phone, setPhone] = useState(profile?.phone ?? ''); const [gender, setGender] = useState(profile?.gender ?? 'prefer_not_to_say'); const [avatar, setAvatar] = useState<File | null>(null); const [cropOpen, setCropOpen] = useState(false); const [avatarPath, setAvatarPath] = useState(profile?.avatar_path ?? null); const [previewUrl, setPreviewUrl] = useState<string | null>(null); const [saving, setSaving] = useState(false); const [message, setMessage] = useState<string | null>(null); const [error, setError] = useState<string | null>(null);
+  const avatarUrl = previewUrl ?? (supabase && avatarPath ? supabase.storage.from('profilepicture').getPublicUrl(avatarPath).data.publicUrl : null);
+  const badges = [
+    { label: 'OWNER', icon: '👑', tone: 'bg-amber-100 ring-amber-300 text-amber-700', hint: 'Kontrol penuh outlet' },
+    { label: 'BARISTA', icon: '☕', tone: 'bg-[#eaf6fe] ring-[#1784cb]/40 text-[#1784cb]', hint: 'Kelola stok & menu' },
+    { label: 'KASIR', icon: '🧾', tone: 'bg-emerald-50 ring-emerald-300 text-emerald-700', hint: 'Transaksi harian' },
+    { label: 'KOKI', icon: '🍳', tone: 'bg-orange-50 ring-orange-300 text-orange-700', hint: 'Produksi dapur & resep' },
+  ];
+  const roleLabel: Record<string, string> = { owner: 'OWNER', barista: 'BARISTA', cashier: 'KASIR', chef: 'KOKI' };
+  const currentBadge = roleLabel[profile?.role ?? 'cashier'] ?? (profile?.role ?? 'cashier').toUpperCase();
+  const initials = (fullName || session.user.email || '?').slice(0, 2).toUpperCase();
+  async function save(): Promise<void> { if (!supabase || !fullName.trim()) return; setSaving(true); setMessage(null); setError(null); let path = avatarPath; if (avatar) { path = `${session.user.id}/${crypto.randomUUID()}-${avatar.name}`; const up = await supabase.storage.from('profilepicture').upload(path, avatar, { upsert: false }); if (up.error) { setError(up.error.message); setSaving(false); return; } } const r = await supabase.from('profiles').update({ full_name: fullName.trim(), phone: phone.trim() || null, gender }).eq('id', session.user.id); if (r.error) { setError(r.error.message); setSaving(false); return; } setAvatar(null); setPreviewUrl(null); setMessage('Profil berhasil diperbarui.'); setSaving(false); onSaved(); }
+  function requestPhoto(): void { const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'; input.onchange = () => { const f = input.files?.[0]; if (f) { setAvatar(f); setCropOpen(true); } }; input.click(); }
+  function clearPhoto(): void { setAvatar(null); setAvatarPath(null); setPreviewUrl(null); setMessage('Foto profil dihapus. Simpan untuk menerapkan.'); }
+  return (
+    <section className="max-w-2xl">
+      <p className="sensory-label text-[#1784cb]">PENGATURAN AKUN</p>
+      <h1 className="mt-2 text-3xl font-black">PROFIL SAYA</h1>
+      <div className="sensory-surface mt-7 overflow-hidden">
+        <div className="flex items-center gap-5 border-b border-[#cfe4f5] bg-gradient-to-r from-[#eaf6fe] to-white p-6">
+          <div className="relative">
+            <span className="grid size-20 place-items-center overflow-hidden rounded-full bg-[#1784cb] text-3xl font-black text-white ring-4 ring-white shadow">{avatarUrl ? <img className="size-full object-cover" src={avatarUrl} alt="" /> : initials}</span>
+            <button onClick={requestPhoto} className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full border-2 border-white bg-[#1784cb] text-white hover:bg-[#106da8]" title="Ganti foto"><UserRound className="size-4" /></button>
+          </div>
+          <div className="min-w-0"><b className="block truncate text-xl">{profile?.full_name ?? fullName}</b><p className="text-xs text-slate-500">{session.user.email}</p><span className="mt-2 inline-flex items-center gap-1 border border-[#1784cb]/40 bg-white px-2 py-0.5 font-mono text-[9px] font-bold tracking-widest text-[#1784cb]">ROLE: {currentBadge}</span></div>
+        </div>
+        <div className="p-6">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="sensory-label">BADGE AKUN</span>
+            {badges.map((b) => <div key={b.label} className={`flex items-center gap-2 rounded-full px-3 py-1.5 ring-2 ${b.tone} ${b.label === currentBadge ? 'opacity-100' : 'opacity-40'}`}><span className="text-base">{b.icon}</span><span className="font-mono text-[9px] font-bold tracking-widest">{b.label}</span></div>)}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">{badges.find((b) => b.label === currentBadge)?.hint ?? ''}</p>
+          <label className="mt-6 block text-xs font-bold">NAMA LENGKAP<input className="mt-2 w-full border border-[#cfe4f5] p-3" value={fullName} onChange={(e) => setFullName(e.target.value)} /></label>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <label className="block text-xs font-bold">NO. HP<input className="mt-2 w-full border border-[#cfe4f5] p-3" value={phone} onChange={(e) => setPhone(e.target.value)} /></label>
+            <label className="block text-xs font-bold">JENIS KELAMIN<select className="mt-2 w-full border border-[#cfe4f5] p-3" value={gender} onChange={(e) => setGender(e.target.value)}><option value="male">Laki-laki</option><option value="female">Perempuan</option><option value="prefer_not_to_say">Tidak ingin menyebut</option></select></label>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <button onClick={requestPhoto} className="sensory-button-outline"><UserRound className="size-3.5" />{avatarPath || previewUrl ? 'GANTI FOTO' : 'UPLOAD FOTO'}</button>
+            {(avatarPath || previewUrl) && <button onClick={clearPhoto} className="sensory-button-outline text-red-600 hover:border-red-500">HAPUS FOTO</button>}
+            {avatar && <span className="font-mono text-[10px] text-[#1784cb]">✓ Foto baru dipilih — simpan untuk mengunggah</span>}
+          </div>
+          {message && <p className="mt-4 text-sm text-green-600">{message}</p>}
+          {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+          <button disabled={saving || !fullName.trim()} onClick={() => void save()} className="sensory-button mt-6 w-full">{saving ? 'MENYIMPAN...' : 'SIMPAN PERUBAHAN'}</button>
+        </div>
+      </div>
+      {profile?.role === 'owner' && <StaffAccountForm />}
+      <ImageCropDialog open={cropOpen} file={avatar} onCancel={() => { setCropOpen(false); setAvatar(null); }} onConfirm={(result) => { setAvatar(result.file); setPreviewUrl(result.dataUrl); setCropOpen(false); setAvatarPath(null); setMessage('Foto siap — simpan untuk mengunggah.'); }} />
+    </section>
+  );
+}
+
+function StaffAccountForm(): React.ReactElement {
+  const [name, setName] = useState(''); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [role, setRole] = useState<'barista' | 'cashier' | 'chef'>('cashier'); const [saving, setSaving] = useState(false); const [message, setMessage] = useState<string | null>(null); const [error, setError] = useState<string | null>(null);
+  async function create(): Promise<void> { if (!supabase || !name.trim() || !email.trim() || password.length < 8) return; setSaving(true); setMessage(null); setError(null); const { error: failure } = await supabase.rpc('owner_create_staff', { p_email: email.trim(), p_password: password, p_full_name: name.trim(), p_role: role }); setSaving(false); if (failure) { setError(failure.message); return; } setName(''); setEmail(''); setPassword(''); setRole('cashier'); setMessage('Akun karyawan dibuat dan email sudah dikonfirmasi. Karyawan dapat langsung masuk lalu melengkapi profilnya sendiri.'); }
+  return <article className="sensory-surface mt-6 p-6"><p className="sensory-label text-[#1784cb]">KHUSUS OWNER</p><h2 className="mt-1 text-xl font-black">BUAT AKUN KARYAWAN</h2><p className="mt-2 text-sm text-slate-500">Buat akun yang dapat langsung digunakan. Foto, nomor telepon, dan detail profil diatur sendiri oleh karyawan setelah masuk.</p><div className="mt-5 grid gap-3 sm:grid-cols-2"><label className="text-xs font-bold">NAMA LENGKAP<input className="mt-2 w-full border border-[#cfe4f5] p-3" value={name} onChange={(event) => setName(event.target.value)} /></label><label className="text-xs font-bold">ROLE<select className="mt-2 w-full border border-[#cfe4f5] p-3" value={role} onChange={(event) => setRole(event.target.value as 'barista' | 'cashier' | 'chef')}><option value="cashier">Kasir</option><option value="barista">Barista</option><option value="chef">Koki</option></select></label><label className="text-xs font-bold">EMAIL<input className="mt-2 w-full border border-[#cfe4f5] p-3" type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label className="text-xs font-bold">PASSWORD AWAL<input className="mt-2 w-full border border-[#cfe4f5] p-3" type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} /><span className="mt-1 block font-normal text-slate-500">Minimal 8 karakter.</span></label></div>{message && <p className="mt-4 text-sm text-green-600">{message}</p>}{error && <p className="mt-4 text-sm text-red-600">{error}</p>}<button disabled={saving || !name.trim() || !email.trim() || password.length < 8} onClick={() => void create()} className="sensory-button mt-5">{saving ? 'MEMBUAT...' : 'BUAT AKUN KARYAWAN'}</button></article>;
+}

@@ -51,6 +51,7 @@ import { DatabaseService } from './services/database.service';
  * is stable across runs.
  */
 const RENDERER_DEV_URL = 'http://localhost:5173';
+const USE_SUPABASE = process.env.NEFO_SUPABASE_MODE === '1';
 
 /**
  * Path to the production renderer bundle, relative to the bundled
@@ -72,7 +73,8 @@ const RENDERER_PROD_FILE = path.join(
  */
 const CSP_VALUE =
   "default-src 'self'; " +
-  "img-src 'self' data: file:; " +
+  "connect-src 'self' https://*.supabase.co wss://*.supabase.co; " +
+  "img-src 'self' data: file: https://*.supabase.co; " +
   "media-src 'self' file:; " +
   "script-src 'self'; " +
   "style-src 'self' 'unsafe-inline'";
@@ -357,9 +359,11 @@ function registerBootstrapChannels(): void {
 
 app.whenReady().then(async () => {
   applyContentSecurityPolicy();
-  registerBootstrapChannels();
   mainWindow = await createMainWindow();
-  await bootstrap(mainWindow);
+  if (!USE_SUPABASE) {
+    registerBootstrapChannels();
+    await bootstrap(mainWindow);
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -378,6 +382,7 @@ app.on('window-all-closed', () => {
  * the `isQuitting` guard and falls through.
  */
 app.on('before-quit', (event) => {
+  if (USE_SUPABASE) return;
   if (isQuitting) return;
   event.preventDefault();
   isQuitting = true;
