@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { AlertTriangle, BarChart3, Banknote, Bell, CheckCircle2, ChevronDown, CreditCard, Download, FileSpreadsheet, Info, LayoutDashboard, LogOut, Package, ReceiptText, Search, Settings2, ShoppingBag, Trash2, Trophy, UserRound, UtensilsCrossed, X, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, Banknote, Bell, CheckCircle2, ChevronDown, CreditCard, Download, FileSpreadsheet, Info, LayoutDashboard, LogOut, Package, Plus, ReceiptText, Search, Settings2, ShoppingBag, Trash2, Trophy, UserRound, UtensilsCrossed, Wallet, X, XCircle } from 'lucide-react';
 import { supabase } from './supabase';
 import { InventoryManager } from './inventory-manager';
 import { MenuCogsManager } from './menu-cogs-manager';
@@ -11,26 +11,43 @@ import type { SoundRole } from '@/components/ui/sensory-ui/config/sound-roles';
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/sensory-ui/alert-dialog';
 import { ImageCropDialog } from '@/components/ui/image-crop-dialog';
 
-type View = 'dashboard' | 'pos' | 'history' | 'stock' | 'menu' | 'reports' | 'profile';
+type View = 'dashboard' | 'pos' | 'history' | 'stock' | 'menu' | 'reports' | 'expenses' | 'profile';
 type Category = { id: number; name: string };
 type Product = { id: number; name: string; selling_price: number | string; emoji: string; category_id: number | null; cogs?: number | string };
 type Ingredient = { id: number; name: string; unit: string; current_stock: number | string; minimum_stock: number | string; average_cost: number | string };
 type Order = { id: number; order_number: string; total: number | string; status: string; created_at: string };
 type CartLine = Product & { quantity: number };
 type Profile = { full_name: string; role: string; gender: string | null; phone: string | null; avatar_path: string | null };
+type StaffMember = { id: string; email: string; full_name: string; role: string; gender: string | null; phone: string | null; avatar_path: string | null; created_at: string };
 type Notification = { id: number; type: string; title: string; body: string | null; ingredient_id: number | null; is_read: boolean; created_at: string };
 type OrderItem = { order_id: number; product_name: string; quantity: number; unit_price: number | string; cogs_at_sale: number | string; orders: { status: string; created_at: string } | null };
 type Payment = { order_id: number; method: string };
 type Purchase = { id: number; purchased_at: string; input_quantity: number | string; input_unit: string; total_price: number | string; note: string | null; ingredients: { name: string } | null };
+type Expense = { id: string; date: string; name: string; category: string; amount: number | string };
 type ToastItem = { id: number; kind: 'success' | 'warning' | 'error' | 'info'; title: string; body?: string };
 type SoundKind = 'tap' | 'navigate' | 'success' | 'warning' | 'error' | 'info';
 const money = (value: number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value);
+
+const PAGE_SIZE = 1000;
+async function fetchAllRows<T>(build: (from: number, to: number) => PromiseLike<any>): Promise<{ data: T[]; error: null }> {
+  const all: T[] = [];
+  let from = 0;
+  for (;;) {
+    const { data, error } = await build(from, from + PAGE_SIZE - 1);
+    if (error) return { data: all, error: null };
+    const batch = (data ?? []) as T[];
+    all.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+  return { data: all, error: null };
+}
 
 const SOUND_ROLES: Record<SoundKind, SoundRole> = { tap: 'interaction.tap', navigate: 'navigation.forward', success: 'notification.success', warning: 'notification.warning', error: 'notification.error', info: 'notification.info' };
 
 export default function Home(): React.ReactElement {
   const [session, setSession] = useState<Session | null>(null); const [ready, setReady] = useState(false); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>('dashboard'); const [categories, setCategories] = useState<Category[]>([]); const [products, setProducts] = useState<Product[]>([]); const [ingredients, setIngredients] = useState<Ingredient[]>([]); const [orders, setOrders] = useState<Order[]>([]); const [waitingOrders, setWaitingOrders] = useState<Order[]>([]); const [profile, setProfile] = useState<Profile | null>(null); const [notifications, setNotifications] = useState<Notification[]>([]); const [orderItems, setOrderItems] = useState<OrderItem[]>([]); const [payments, setPayments] = useState<Payment[]>([]); const [purchases, setPurchases] = useState<Purchase[]>([]); const [target, setTarget] = useState(0);
+  const [view, setView] = useState<View>('dashboard'); const [categories, setCategories] = useState<Category[]>([]); const [products, setProducts] = useState<Product[]>([]); const [ingredients, setIngredients] = useState<Ingredient[]>([]); const [orders, setOrders] = useState<Order[]>([]); const [waitingOrders, setWaitingOrders] = useState<Order[]>([]); const [profile, setProfile] = useState<Profile | null>(null); const [notifications, setNotifications] = useState<Notification[]>([]);   const [orderItems, setOrderItems] = useState<OrderItem[]>([]); const [payments, setPayments] = useState<Payment[]>([]);   const [purchases, setPurchases] = useState<Purchase[]>([]); const [target, setTarget] = useState(0); const [expenses, setExpenses] = useState<Expense[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null); const [search, setSearch] = useState(''); const [cart, setCart] = useState<CartLine[]>([]); const [cartOpen, setCartOpen] = useState(false); const [method, setMethod] = useState<'cash' | 'qris'>('cash'); const [cash, setCash] = useState(''); const [saving, setSaving] = useState(false); const [notifOpen, setNotifOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(0); const notifiedLow = useRef(new Set<number>());
@@ -43,7 +60,7 @@ export default function Home(): React.ReactElement {
     setToasts((list) => [...list.slice(-2), { id, kind, title, body }]);
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 4800);
   }, []);
-  const refresh = useCallback(async (): Promise<void> => { if (!supabase || !session) return; const [a, b, c, d, e, f, g, h, i, j, k] = await Promise.all([supabase.from('categories').select('id,name').order('sort_order'), supabase.from('products').select('id,name,selling_price,emoji,category_id,cogs').eq('active', true).order('name'), supabase.from('ingredients').select('id,name,unit,current_stock,minimum_stock,average_cost').order('name'), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'paid').order('created_at', { ascending: false }).limit(50), supabase.from('profiles').select('full_name,role,gender,phone,avatar_path').eq('id', session.user.id).maybeSingle(), supabase.from('notifications').select('id,type,title,body,ingredient_id,is_read,created_at').order('created_at', { ascending: false }).limit(20), supabase.from('order_items').select('order_id,product_name,quantity,unit_price,cogs_at_sale,orders(status,created_at)').limit(1000), supabase.from('outlet_settings').select('daily_revenue_target').eq('id', true).maybeSingle(), supabase.from('payments').select('order_id,method'), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'waiting').order('created_at', { ascending: false }), supabase.from('stock_purchases').select('id,purchased_at,input_quantity,input_unit,total_price,note,ingredients(name)').order('purchased_at', { ascending: false })]); setCategories((a.data ?? []) as Category[]); setProducts((b.data ?? []) as Product[]); setIngredients((c.data ?? []) as Ingredient[]); setOrders((d.data ?? []) as Order[]); setProfile(e.data as Profile | null); setNotifications((f.data ?? []) as Notification[]); setOrderItems((g.data ?? []) as unknown as OrderItem[]); setTarget((h.data?.daily_revenue_target ?? 0) as number); setPayments((i.data ?? []) as Payment[]); setWaitingOrders((j.data ?? []) as Order[]); setPurchases((k.data ?? []) as unknown as Purchase[]); const firstError = [a, b, c, d, e, f, g, h, i, j, k].find((r) => r.error)?.error?.message; if (firstError) setError(firstError); }, [session]);
+  const refresh = useCallback(async (): Promise<void> => { if (!supabase || !session) return; const [a, b, c, d, e, f, g, h, i, j, k, l] = await Promise.all([supabase.from('categories').select('id,name').order('name'), supabase.from('products').select('id,name,selling_price,emoji,category_id,cogs').eq('active', true).order('name'), supabase.from('ingredients').select('id,name,unit,current_stock,minimum_stock,average_cost').order('name'), fetchAllRows<Order>((from, to) => supabase!.from('orders').select('id,order_number,total,status,created_at').eq('status', 'paid').order('created_at', { ascending: false }).range(from, to)), supabase.from('profiles').select('full_name,role,gender,phone,avatar_path').eq('id', session.user.id).maybeSingle(), supabase.from('notifications').select('id,type,title,body,ingredient_id,is_read,created_at').order('created_at', { ascending: false }).limit(20), fetchAllRows<OrderItem>((from, to) => supabase!.from('order_items').select('order_id,product_name,quantity,unit_price,cogs_at_sale,orders(status,created_at)').range(from, to)), supabase.from('outlet_settings').select('daily_revenue_target').eq('id', true).maybeSingle(), fetchAllRows<Payment>((from, to) => supabase!.from('payments').select('order_id,method').range(from, to)), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'waiting').order('created_at', { ascending: false }), fetchAllRows<Purchase>((from, to) => supabase!.from('stock_purchases').select('id,purchased_at,input_quantity,input_unit,total_price,note,ingredients(name)').order('purchased_at', { ascending: false }).range(from, to)), supabase.from('expenses').select('id,date,name,category,amount').order('date', { ascending: false })]); setCategories((a.data ?? []) as Category[]); setProducts((b.data ?? []) as Product[]); setIngredients((c.data ?? []) as Ingredient[]); setOrders((d.data ?? []) as Order[]); setProfile(e.data as Profile | null); setNotifications((f.data ?? []) as Notification[]); setOrderItems((g.data ?? []) as unknown as OrderItem[]); setTarget((h.data?.daily_revenue_target ?? 0) as number); setPayments((i.data ?? []) as Payment[]); setWaitingOrders((j.data ?? []) as Order[]); setPurchases((k.data ?? []) as unknown as Purchase[]); setExpenses((l.data ?? []) as Expense[]); const firstError = [a, b, c, d, e, f, g, h, i, j, k, l].find((r) => r.error)?.error?.message; if (firstError) setError(firstError); }, [session]);
   useEffect(() => { if (refresh) void refresh(); }, [refresh]);
   useEffect(() => {
     const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
@@ -66,8 +83,8 @@ export default function Home(): React.ReactElement {
   if (!ready) return <main className="grid min-h-screen place-items-center bg-[#f6faff]"><span className="sensory-label animate-pulse">MEMUAT NEFO...</span></main>;
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return <main className="grid min-h-screen place-items-center p-6 text-center">Konfigurasi Supabase belum tersedia.</main>;
   if (!session) return <Login email={email} password={password} error={error} setEmail={setEmail} setPassword={setPassword} login={login} />;
-  const nav = [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { id: 'pos', label: 'POS', icon: ShoppingBag }, { id: 'history', label: 'Riwayat', icon: ReceiptText }, { id: 'stock', label: 'Stok', icon: Package }, { id: 'menu', label: 'Menu & COGS', icon: UtensilsCrossed }, { id: 'reports', label: 'Laporan', icon: BarChart3 }] as const;
-  const avatarUrl = supabase && profile?.avatar_path ? supabase.storage.from('profilepicture').getPublicUrl(profile.avatar_path).data.publicUrl : null;
+  const nav = [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { id: 'pos', label: 'POS', icon: ShoppingBag }, { id: 'history', label: 'Riwayat', icon: ReceiptText }, { id: 'stock', label: 'Stok', icon: Package }, { id: 'menu', label: 'Menu & COGS', icon: UtensilsCrossed }, { id: 'reports', label: 'Laporan', icon: BarChart3 }, { id: 'expenses', label: 'Pengeluaran', icon: Wallet }] as const;
+  const avatarUrl = supabase && profile?.avatar_path ? `${supabase.storage.from('profilepicture').getPublicUrl(profile.avatar_path).data.publicUrl}?v=${encodeURIComponent(profile.avatar_path)}` : null;
   const initials = (profile?.full_name ?? session.user.email ?? '?').slice(0, 2).toUpperCase();
   const bellButton = (
     <button onClick={() => { play('tap'); setNotifOpen((o) => !o); }} className="sensory-button-outline relative"><Bell className="size-4" />{unread > 0 && <span className="absolute -right-1.5 -top-1.5 grid size-4 place-items-center rounded-full bg-[#1784cb] text-[9px] font-bold text-white">{unread}</span>}</button>
@@ -117,12 +134,13 @@ export default function Home(): React.ReactElement {
           {notifOpen && <NotificationDropdown notifications={notifications} markRead={markRead} close={() => setNotifOpen(false)} />}
         </header>
         <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          {view === 'dashboard' && <DashboardView revenue={revenue} cogs={cogsPaid} profit={profit} orders={orders} ingredients={ingredients} products={products} />}
+          {view === 'dashboard' && <DashboardView revenue={revenue} cogs={cogsPaid} profit={profit} orders={orders} ingredients={ingredients} products={products} isOwner={profile?.role === 'owner'} />}
           {view === 'pos' && <PosView categories={categories} products={visible} selected={selectedCategory} setSelected={setSelectedCategory} search={search} setSearch={setSearch} add={add} />}
           {view === 'history' && <HistoryView orders={orders} waitingOrders={waitingOrders} orderItems={orderItems} payments={payments} onDelete={deleteOrder} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} saving={saving} />}
           {view === 'stock' && <InventoryManager />}
           {view === 'menu' && <MenuCogsManager />}
-          {view === 'reports' && <ReportsView orders={orders} orderItems={orderItems} purchases={purchases} ingredients={ingredients} target={target} setTarget={setTarget} saveTarget={saveTarget} />}
+          {view === 'reports' && <ReportsView orders={orders} orderItems={orderItems} purchases={purchases} ingredients={ingredients} expenses={expenses} target={target} setTarget={setTarget} saveTarget={saveTarget} isOwner={profile?.role === 'owner'} />}
+          {view === 'expenses' && <ExpensesView expenses={expenses} onRefresh={() => { void refresh(); }} />}
           {view === 'profile' && <ProfileView session={session} profile={profile} onSaved={() => void refresh()} />}
         </div>
       </div>
@@ -242,10 +260,12 @@ function WaitingOrderPayment({ order, items, saving, onPay, onCancel }: { order:
 function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, onPayWaiting, onCancelWaiting, saving }: { orders: Order[]; waitingOrders: Order[]; orderItems: OrderItem[]; payments: Payment[]; onDelete: (order: Order) => Promise<void>; onPayWaiting: (order: Order, method: 'cash' | 'qris', received?: number) => Promise<void>; onCancelWaiting: (order: Order) => Promise<void>; saving: boolean }): React.ReactElement {
   const [expanded, setExpanded] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Order | null>(null);
+  const [showAllProducts, setShowAllProducts] = useState(false);
   const paidItems = orderItems.filter((it) => it.orders?.status === 'paid');
   const byOrder = useMemo(() => { const map = new Map<number, OrderItem[]>(); for (const it of paidItems) { const list = map.get(it.order_id) ?? []; list.push(it); map.set(it.order_id, list); } return map; }, [paidItems]);
-  const leaderboard = useMemo(() => { const map = new Map<string, { qty: number; revenue: number }>(); for (const it of paidItems) { const cur = map.get(it.product_name) ?? { qty: 0, revenue: 0 }; cur.qty += it.quantity; cur.revenue += Number(it.unit_price) * it.quantity; map.set(it.product_name, cur); } return [...map.entries()].sort((a, b) => b[1].qty - a[1].qty).slice(0, 5); }, [paidItems]);
-  const maxQty = Math.max(1, ...leaderboard.map(([, v]) => v.qty));
+  const allLeaderboard = useMemo(() => { const map = new Map<string, { qty: number; revenue: number }>(); for (const it of paidItems) { const cur = map.get(it.product_name) ?? { qty: 0, revenue: 0 }; cur.qty += it.quantity; cur.revenue += Number(it.unit_price) * it.quantity; map.set(it.product_name, cur); } return [...map.entries()].sort((a, b) => b[1].qty - a[1].qty); }, [paidItems]);
+  const leaderboard = allLeaderboard.slice(0, 5);
+  const maxQty = Math.max(1, ...allLeaderboard.map(([, v]) => v.qty));
   const methodOf = (orderId: number) => payments.find((p) => p.order_id === orderId)?.method ?? 'cash';
   return (
     <section>
@@ -254,7 +274,7 @@ function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, on
       <p className="mt-2 text-sm text-slate-500">{orders.length} transaksi berbayar · produk terlaris dari {orders.length} transaksi.</p>
       {waitingOrders.length > 0 && <article className="mt-6 border border-amber-300 bg-amber-50 p-5"><p className="sensory-label text-amber-700">MENUNGGU PEMBAYARAN</p><h2 className="mt-1 font-black">{waitingOrders.length} pesanan belum dibayar</h2><div className="mt-4 grid gap-3 md:grid-cols-2">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div></article>}
       <article className="sensory-surface mt-7 p-5">
-        <p className="sensory-label">PRODUK TERLARIS</p>
+        <div className="flex flex-wrap items-center justify-between gap-2"><p className="sensory-label">PRODUK TERLARIS</p><button onClick={() => setShowAllProducts(true)} className="sensory-button-outline px-3 py-1 text-[10px]">LIHAT SEMUA ({allLeaderboard.length})</button></div>
         <div className="mt-4 space-y-4">{leaderboard.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Belum ada penjualan tercatat.</p> : leaderboard.map(([name, v], index) => (
           <div key={name} className="flex items-center gap-3">
             <span className="grid size-8 shrink-0 place-items-center bg-[#f1f8fe] text-sm font-black text-[#1784cb]">{index === 0 ? <Trophy className="size-4 text-amber-500" /> : index + 1}</span>
@@ -262,6 +282,28 @@ function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, on
           </div>
         ))}</div>
       </article>
+      {showAllProducts && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4">
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col bg-white shadow-2xl sm:border-2 sm:border-[#1784cb]">
+            <div className="flex items-center justify-between border-b border-[#cfe4f5] p-4"><div><p className="sensory-label text-[#1784cb]">RANKING PENJUALAN</p><h2 className="mt-1 text-xl font-black">SEMUA PRODUK TERLARIS</h2></div><button onClick={() => setShowAllProducts(false)} className="sensory-button-outline p-2"><X className="size-4" /></button></div>
+            <div className="flex-1 overflow-auto p-4">
+              {allLeaderboard.length === 0 ? <p className="py-8 text-center text-sm text-slate-400">Belum ada penjualan tercatat.</p> : (
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-[#cfe4f5] font-mono text-[10px] tracking-widest text-slate-500"><tr><th className="p-3">#</th><th className="p-3">PRODUK</th><th className="p-3 text-right">TERJUAL</th><th className="p-3 text-right">PENDAPATAN</th></tr></thead>
+                  <tbody>{allLeaderboard.map(([name, v], index) => (
+                    <tr key={name} className="border-b border-[#eff6fb] last:border-0">
+                      <td className="p-3 font-mono text-xs text-slate-500">{index === 0 ? <Trophy className="size-4 text-amber-500" /> : index + 1}</td>
+                      <td className="p-3 font-bold">{name}</td>
+                      <td className="p-3 text-right font-mono text-xs">{v.qty}</td>
+                      <td className="p-3 text-right font-mono text-xs font-black text-[#1784cb]">{money(v.revenue)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       <div className="sensory-surface mt-6 overflow-auto">
         <table className="w-full min-w-[760px] text-left text-sm">
           <thead className="border-b border-[#cfe4f5] font-mono text-[10px] tracking-widest text-slate-500"><tr><th className="p-4">WAKTU</th><th className="p-4">PESANAN</th><th className="p-4">ITEM</th><th className="p-4">METODE</th><th className="p-4 text-right">TOTAL</th><th className="p-4" /></tr></thead>
@@ -285,16 +327,17 @@ function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, on
   );
 }
 
-function DashboardView({ revenue, cogs, profit, orders, ingredients, products }: { revenue: number; cogs: number; profit: number; orders: Order[]; ingredients: Ingredient[]; products: Product[] }): React.ReactElement {
+function DashboardView({ revenue, cogs, profit, orders, ingredients, products, isOwner }: { revenue: number; cogs: number; profit: number; orders: Order[]; ingredients: Ingredient[]; products: Product[]; isOwner: boolean }): React.ReactElement {
   const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
+  const fmt = (v: number) => (isOwner ? money(v) : '••••••');
   return (
     <section>
       <p className="sensory-label text-[#1784cb]">OUTLET UTAMA / DASHBOARD</p>
       <h1 className="mt-2 text-3xl font-black">RINGKASAN BISNIS</h1>
       <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric label="PENDAPATAN TERCATAT" value={money(revenue)} />
-        <Metric label="HPP / COGS" value={money(cogs)} />
-        <Metric label="LABA KOTOR" value={money(profit)} accent />
+        <Metric label="PENDAPATAN TERCATAT" value={fmt(revenue)} />
+        <Metric label="HPP / COGS" value={fmt(cogs)} />
+        <Metric label="LABA KOTOR" value={fmt(profit)} accent />
         <Metric label="TRANSAKSI" value={String(orders.length)} />
       </div>
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
@@ -313,30 +356,44 @@ function DashboardView({ revenue, cogs, profit, orders, ingredients, products }:
   );
 }
 
-function ReportsView({ orders, orderItems, purchases, ingredients, target, setTarget, saveTarget }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; ingredients: Ingredient[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void> }): React.ReactElement {
+function ReportsView({ orders, orderItems, purchases, ingredients, expenses, target, setTarget, saveTarget, isOwner }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; ingredients: Ingredient[]; expenses: Expense[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void>; isOwner: boolean }): React.ReactElement {
   const [now, setNow] = useState(() => new Date());
-  const [selectedDay, setSelectedDay] = useState(() => new Date().toLocaleDateString('en-CA'));
+  const fmt = (v: number) => (isOwner ? money(v) : '••••••');
+  const fmtPct = (v: number) => (isOwner ? `${v}%` : '•••%');
+  const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const isoMonth = (d: Date) => isoDate(d).slice(0, 7);
+  const [selectedDay, setSelectedDay] = useState(() => isoDate(new Date()));
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(timer); }, []);
   const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
-  const dayKey = (iso: string) => new Date(iso).toLocaleDateString('en-CA');
-  const today = now.toLocaleDateString('en-CA');
+  const dayKey = (iso: string) => isoDate(new Date(iso));
+  const today = isoDate(now);
   useEffect(() => { setSelectedDay(today); }, [today]);
   const daily = new Map<string, { count: number; sales: number; cogs: number }>();
   for (const o of orders) { const k = dayKey(o.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); daily.set(k, d); }
   for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = dayKey(it.orders.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); daily.set(k, d); }
   const rows = [...daily.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ day: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
   const todayRow = rows.find((r) => r.day === today); const todaySales = todayRow?.sales ?? 0; const todayCogs = todayRow?.cogs ?? 0; const todayProfit = todaySales - todayCogs; const todayMargin = todaySales > 0 ? Math.round((todayProfit / todaySales) * 100) : 0; const goalPct = target > 0 ? Math.min(100, Math.round((todaySales / target) * 100)) : 0;
-  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedPurchases = purchases.filter((purchase) => purchase.purchased_at === selectedDay); const selectedExpense = selectedPurchases.reduce((sum, purchase) => sum + Number(purchase.total_price), 0); const simpleProfit = selectedSales - selectedExpense;
-  const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return dayKey(d.toISOString()); }); const maxSales = Math.max(1, ...days.map((d) => daily.get(d)?.sales ?? 0));
+  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedExpenseItems = expenses.filter((expense) => expense.date === selectedDay); const selectedExpense = selectedExpenseItems.reduce((sum, expense) => sum + Number(expense.amount), 0); const simpleProfit = selectedSales - selectedExpense;
+  const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return isoDate(d); }); const maxSales = Math.max(1, ...days.map((d) => daily.get(d)?.sales ?? 0));
+  const [period, setPeriod] = useState<'daily' | 'monthly'>('daily');
+  const monthKey = (iso: string) => isoMonth(new Date(iso));
+  const monthly = new Map<string, { count: number; sales: number; cogs: number }>();
+  for (const o of orders) { const k = monthKey(o.created_at); const d = monthly.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); monthly.set(k, d); }
+  for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = monthKey(it.orders.created_at); const d = monthly.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); monthly.set(k, d); }
+  const monthRows = [...monthly.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ month: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
+  const currentMonth = isoMonth(now);
+  const [selectedMonth, setSelectedMonth] = useState(() => isoMonth(new Date()));
+  useEffect(() => { setSelectedMonth(currentMonth); }, [currentMonth]);
+  const monthSalesTotal = monthRows.reduce((n, r) => n + r.sales, 0); const monthCogsTotal = monthRows.reduce((n, r) => n + r.cogs, 0); const monthProfitTotal = monthSalesTotal - monthCogsTotal; const monthMarginTotal = monthSalesTotal > 0 ? Math.round((monthProfitTotal / monthSalesTotal) * 100) : 0;
   return (
     <section>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div><p className="sensory-label text-[#1784cb]">Operasional · LIVE DATABASE</p><h1 className="mt-1 text-3xl font-black">DASHBOARD OUTLET</h1></div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex border border-[#cfe4f5]"><button className="sensory-button rounded-none">Harian</button><button className="sensory-button-outline rounded-none">Bulanan</button></div>
-          <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>TANGGAL</span><input max={today} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} /></label>
+          <div className="flex border border-[#cfe4f5]"><button className={period === 'daily' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => setPeriod('daily')}>Harian</button><button className={period === 'monthly' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => setPeriod('monthly')}>Bulanan</button></div>
+          <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>{period === 'monthly' ? 'BULAN' : 'TANGGAL'}</span>{period === 'monthly' ? <input max={currentMonth} className="bg-transparent text-[11px] text-slate-900 outline-none" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /> : <input max={today} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} />}</label>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => { const csv = ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
+            <button onClick={() => { const csv = period === 'monthly' ? ['BULAN,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...monthRows.map((r) => `${r.month},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n') : ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
             <button onClick={() => window.print()} className="sensory-button-outline"><FileSpreadsheet className="size-3.5" /> PDF</button>
           </div>
         </div>
@@ -344,21 +401,31 @@ function ReportsView({ orders, orderItems, purchases, ingredients, target, setTa
       <article className="mt-6 border border-[#cfe4f5] bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-bold">TARGET PENJUALAN HARI INI</h2><p className="font-mono text-[10px] text-slate-500">{now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}<span className="mx-1">·</span><span className="text-[#1784cb]">{now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></p></div>
         <div className="mt-4 flex flex-wrap items-end gap-3"><label className="font-mono text-[10px] text-slate-500">GOAL (Rp)<input min="0" className="mt-1 block w-40 border border-[#cfe4f5] p-2 text-sm" type="number" value={target || ''} onChange={(e) => setTarget(Number(e.target.value))} /></label><button onClick={() => void saveTarget(target)} className="sensory-button">Simpan goal</button></div>
-        <div className="mt-4"><div className="mb-1 flex justify-between font-mono text-[10px]"><span>{money(todaySales)} / {money(target)}</span><span>{goalPct}%</span></div><div className="h-3 overflow-hidden bg-zinc-100"><div className="h-full bg-[#1784cb] transition-all" style={{ width: `${goalPct}%` }} /></div></div>
+        <div className="mt-4"><div className="mb-1 flex justify-between font-mono text-[10px]"><span>{fmt(todaySales)} / {fmt(target)}</span><span>{goalPct}%</span></div><div className="h-3 overflow-hidden bg-zinc-100"><div className="h-full bg-[#1784cb] transition-all" style={{ width: `${goalPct}%` }} /></div></div>
       </article>
       <div className="mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-4">
-        <ReportMetric label="PENJUALAN HARI INI" value={money(todaySales)} />
-        <ReportMetric label="PROFIT (TABEL)" value={money(todayProfit)} />
-        <ReportMetric label="COGS (TABEL)" value={money(todayCogs)} />
-        <ReportMetric label="MARGIN" value={`${todayMargin}%`} />
+        <ReportMetric label={period === 'monthly' ? 'PENJUALAN BULAN INI' : 'PENJUALAN HARI INI'} value={fmt(period === 'monthly' ? monthSalesTotal : todaySales)} />
+        <ReportMetric label="PROFIT (TABEL)" value={fmt(period === 'monthly' ? monthProfitTotal : todayProfit)} />
+        <ReportMetric label="COGS (TABEL)" value={fmt(period === 'monthly' ? monthCogsTotal : todayCogs)} />
+        <ReportMetric label="MARGIN" value={fmtPct(period === 'monthly' ? monthMarginTotal : todayMargin)} />
       </div>
-      <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
-        <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN HARIAN</h2></div>
-        <table className="w-full min-w-[640px] text-left text-xs">
-          <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
-          <tbody>{rows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : rows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
-        </table>
-      </article>
+      {period === 'monthly' ? (
+        <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
+          <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN BULANAN</h2></div>
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">BULAN</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
+            <tbody>{monthRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : monthRows.map((r) => <tr key={r.month} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(`${r.month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+          </table>
+        </article>
+      ) : (
+        <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
+          <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN HARIAN</h2></div>
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
+            <tbody>{rows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : rows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+          </table>
+        </article>
+      )}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <article className="print-hide border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">GRAFIK HARIAN (7 HARI)</h2><div className="mt-6 flex h-44 items-end justify-between gap-2 border-b border-[#cfe4f5] sm:gap-3">{days.map((d) => { const sales = daily.get(d)?.sales ?? 0; return <div key={d} className="flex flex-1 flex-col items-center gap-2"><i className="w-full bg-[#1784cb]" style={{ height: `${Math.max(4, Math.round((sales / maxSales) * 160))}px` }} /><span className="font-mono text-[8px] sm:text-[9px]">{d.slice(8)}</span></div>; })}</div></article>
         <article className="border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">BAHAN MENIPIS</h2>{low.length === 0 ? <p className="py-8 text-center text-xs text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#cfe4f5] py-4"><div><p className="text-xs font-bold">{x.name}</p><p className="font-mono text-[10px] text-zinc-500">{x.current_stock} {x.unit} · min. {x.minimum_stock}</p></div><span className="bg-[#fff1f1] px-2 py-1 font-mono text-[9px] text-[#dc2626]">MENIPIS</span></div>)}</article>
@@ -367,21 +434,30 @@ function ReportsView({ orders, orderItems, purchases, ingredients, target, setTa
         <p className="sensory-label text-[#1784cb]">RANGKUMAN TOTAL PENDAPATAN</p>
         <h2 className="mt-1 text-xl font-black">RINGKASAN KEUANGAN</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TRANSAKSI</p><b className="mt-1 block text-2xl text-slate-900">{rows.reduce((n, r) => n + r.count, 0)}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENDAPATAN</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(rows.reduce((n, r) => n + r.sales, 0))}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL COGS</p><b className="mt-1 block text-2xl text-slate-900">{money(rows.reduce((n, r) => n + r.cogs, 0))}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PROFIT</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(rows.reduce((n, r) => n + r.profit, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">{period === 'monthly' ? 'BULAN TERCATAT' : 'TRANSAKSI'}</p><b className="mt-1 block text-2xl text-slate-900">{period === 'monthly' ? monthRows.length : rows.reduce((n, r) => n + r.count, 0)}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENDAPATAN</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthSalesTotal : rows.reduce((n, r) => n + r.sales, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL COGS</p><b className="mt-1 block text-2xl text-slate-900">{money(period === 'monthly' ? monthCogsTotal : rows.reduce((n, r) => n + r.cogs, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PROFIT</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthProfitTotal : rows.reduce((n, r) => n + r.profit, 0))}</b></div>
         </div>
       </article>
       <article className="mt-6 border-2 border-[#1784cb] bg-white p-5">
         <p className="sensory-label text-[#1784cb]">SIMPLE MODE · {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
         <h2 className="mt-1 text-xl font-black">PROFIT HARIAN SEDERHANA</h2>
-        <p className="mt-2 text-sm text-slate-500">Pendapatan transaksi dibayar dikurangi pembelian bahan pada tanggal yang dipilih.</p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="sensory-label">PENDAPATAN</p><b className="mt-2 block text-xl text-[#1784cb]">{money(selectedSales)}</b></div><div className="border border-red-200 bg-red-50 p-4"><p className="sensory-label text-red-600">BELANJA BAHAN</p><b className="mt-2 block text-xl text-red-700">{money(selectedExpense)}</b></div><div className={`border p-4 ${simpleProfit >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}><p className="sensory-label">PROFIT SIMPLE</p><b className={`mt-2 block text-xl ${simpleProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money(simpleProfit)}</b></div></div>
-        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PEMBELIAN BAHAN</p><h3 className="mt-1 font-bold">{selectedPurchases.length} pembelian pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedPurchases.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pembelian bahan pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedPurchases.map((purchase) => <div key={purchase.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{purchase.ingredients?.name ?? 'Bahan'}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{purchase.input_quantity} {purchase.input_unit}{purchase.note ? ` · ${purchase.note}` : ''}</p></div><b className="shrink-0 text-red-700">{money(Number(purchase.total_price))}</b></div>)}</div></div>
+        <p className="mt-2 text-sm text-slate-500">Pendapatan transaksi dibayar dikurangi pengeluaran pada tanggal yang dipilih.</p>
+        <div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="sensory-label">PENDAPATAN</p><b className="mt-2 block text-xl text-[#1784cb]">{money(selectedSales)}</b></div><div className="border border-red-200 bg-red-50 p-4"><p className="sensory-label text-red-600">PENGELUARAN</p><b className="mt-2 block text-xl text-red-700">{money(selectedExpense)}</b></div><div className={`border p-4 ${simpleProfit >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}><p className="sensory-label">PROFIT SIMPLE</p><b className={`mt-2 block text-xl ${simpleProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money(simpleProfit)}</b></div></div>
+        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PENGELUARAN</p><h3 className="mt-1 font-bold">{selectedExpenseItems.length} pengeluaran pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedExpenseItems.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pengeluaran pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedExpenseItems.map((expense) => <div key={expense.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{expense.name}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{expense.category}</p></div><b className="shrink-0 text-red-700">{money(Number(expense.amount))}</b></div>)}</div></div>
       </article>
     </section>
   );
+}
+
+function ExpensesView({ expenses, onRefresh }: { expenses: Expense[]; onRefresh: () => void }): React.ReactElement {
+  const [open, setOpen] = useState(false); const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10)); const [name, setName] = useState(''); const [category, setCategory] = useState('Operasional'); const [amount, setAmount] = useState(''); const [error, setError] = useState<string | null>(null); const [saving, setSaving] = useState(false);
+  const total = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
+  const byCategory = new Map<string, number>(); for (const e of expenses) byCategory.set(e.category, (byCategory.get(e.category) ?? 0) + Number(e.amount));
+  async function save(): Promise<void> { if (!supabase || !name.trim() || !amount) return; setSaving(true); setError(null); const r = await supabase.from('expenses').insert({ date, name: name.trim(), category: category.trim(), amount: Number(amount) }); setSaving(false); if (r.error) { setError(r.error.message); return; } setOpen(false); setName(''); setCategory('Operasional'); setAmount(''); await onRefresh(); }
+  async function remove(e: Expense): Promise<void> { if (!supabase || !window.confirm(`Hapus pengeluaran "${e.name}" sebesar ${money(Number(e.amount))}?`)) return; const r = await supabase.from('expenses').delete().eq('id', e.id); if (r.error) { setError(r.error.message); return; } await onRefresh(); }
+  return <section><div className="flex flex-wrap items-end justify-between gap-4"><div><p className="sensory-label text-[#1784cb]">KAS KELUAR · LIVE DATABASE</p><h1 className="mt-2 text-3xl font-black">PENGELUARAN</h1></div><button onClick={() => setOpen(true)} className="sensory-button"><Plus className="size-4" />TAMBAH PENGELUARAN</button></div><div className="mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-3"><ReportMetric label="TOTAL PENGELUARAN" value={money(total)} /><ReportMetric label="JUMLAH TRANSAKSI" value={String(expenses.length)} /><ReportMetric label="KATEGORI TERBESAR" value={byCategory.size ? [...byCategory.entries()].sort((a, b) => b[1] - a[1])[0][0] : '-'} /></div><div className="mt-6 grid gap-6 lg:grid-cols-3"><div className="sensory-surface overflow-auto lg:col-span-2"><table className="w-full min-w-[640px] text-left text-xs"><thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-4">TANGGAL</th><th className="p-4">NAMA</th><th className="p-4">KATEGORI</th><th className="p-4 text-right">JUMLAH</th><th className="p-4" /></tr></thead><tbody>{expenses.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={5}>Belum ada pengeluaran tercatat.</td></tr> : expenses.map((e) => <tr key={e.id} className="border-t border-[#e5f1fa]"><td className="p-4 font-mono">{new Date(e.date).toLocaleDateString('id-ID')}</td><td className="p-4 font-bold">{e.name}</td><td className="p-4">{e.category}</td><td className="p-4 text-right font-mono font-black text-red-600">{money(Number(e.amount))}</td><td className="p-4"><button onClick={() => void remove(e)} className="text-slate-400 hover:text-red-600"><Trash2 className="size-4" /></button></td></tr>)}</tbody></table></div><div className="sensory-surface p-5"><p className="sensory-label">PER KATEGORI</p><div className="mt-4 space-y-4">{byCategory.size === 0 ? <p className="py-6 text-center text-sm text-slate-400">Belum ada kategori.</p> : [...byCategory.entries()].sort((a, b) => b[1] - a[1]).map(([cat, sum]) => { const pct = total > 0 ? Math.round((sum / total) * 100) : 0; return <div key={cat} className="flex items-center gap-3"><div className="min-w-0 flex-1"><div className="flex items-baseline justify-between gap-2"><b className="truncate text-sm">{cat}</b><span className="shrink-0 font-mono text-[10px] text-slate-500">{money(sum)} · {pct}%</span></div><div className="mt-1.5 h-2 bg-[#eef5fc]"><div className="h-full bg-[#1784cb]" style={{ width: `${pct}%` }} /></div></div></div>; })}</div></div></div>{open && <div className="fixed inset-0 z-40 grid place-items-end bg-slate-950/30 sm:place-items-center sm:p-5"><div className="w-full max-w-lg bg-white p-5 shadow-2xl"><header className="flex items-center justify-between border-b border-[#cfe4f5] pb-4"><h2 className="font-black">TAMBAH PENGELUARAN</h2><button onClick={() => setOpen(false)}><X className="size-5" /></button></header><div className="space-y-4 pt-5"><label className="sensory-label block">TANGGAL<input className="mt-1 w-full border border-[#cfe4f5] p-3 text-sm" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label><label className="sensory-label block">NAMA PENGELUARAN<input placeholder="Contoh: Listrik, Gaji karyawan, Sewa" className="mt-1 w-full border border-[#cfe4f5] p-3 text-sm" value={name} onChange={(e) => setName(e.target.value)} /></label><label className="sensory-label block">KATEGORI<input placeholder="Contoh: Operasional, Dapur, Kopi" className="mt-1 w-full border border-[#cfe4f5] p-3 text-sm" value={category} onChange={(e) => setCategory(e.target.value)} /></label><label className="sensory-label block">JUMLAH (Rp)<input min="0" className="mt-1 w-full border border-[#cfe4f5] p-3 text-sm" type="number" value={amount} onChange={(e) => setAmount(e.target.value)} /></label>{error && <p className="text-sm text-red-600">{error}</p>}<button disabled={!name.trim() || !amount || saving} onClick={() => void save()} className="sensory-button w-full">{saving ? 'MENYIMPAN…' : 'SIMPAN PENGELUARAN'}</button></div></div></div>}</section>;
 }
 
 function ReportMetric({ label, value }: { label: string; value: string }): React.ReactElement {
@@ -417,7 +493,7 @@ function NotificationDropdown({ notifications, markRead, close }: { notification
 
 function ProfileView({ session, profile, onSaved }: { session: Session; profile: Profile | null; onSaved: () => void }): React.ReactElement {
   const [fullName, setFullName] = useState(profile?.full_name ?? ''); const [phone, setPhone] = useState(profile?.phone ?? ''); const [gender, setGender] = useState(profile?.gender ?? 'prefer_not_to_say'); const [avatar, setAvatar] = useState<File | null>(null); const [cropOpen, setCropOpen] = useState(false); const [avatarPath, setAvatarPath] = useState(profile?.avatar_path ?? null); const [previewUrl, setPreviewUrl] = useState<string | null>(null); const [saving, setSaving] = useState(false); const [message, setMessage] = useState<string | null>(null); const [error, setError] = useState<string | null>(null);
-  const avatarUrl = previewUrl ?? (supabase && avatarPath ? supabase.storage.from('profilepicture').getPublicUrl(avatarPath).data.publicUrl : null);
+  const avatarUrl = previewUrl ?? (supabase && avatarPath ? `${supabase.storage.from('profilepicture').getPublicUrl(avatarPath).data.publicUrl}?v=${encodeURIComponent(avatarPath)}` : null);
   const badges = [
     { label: 'OWNER', icon: '👑', tone: 'bg-amber-100 ring-amber-300 text-amber-700', hint: 'Kontrol penuh outlet' },
     { label: 'BARISTA', icon: '☕', tone: 'bg-[#eaf6fe] ring-[#1784cb]/40 text-[#1784cb]', hint: 'Kelola stok & menu' },
@@ -427,7 +503,8 @@ function ProfileView({ session, profile, onSaved }: { session: Session; profile:
   const roleLabel: Record<string, string> = { owner: 'OWNER', barista: 'BARISTA', cashier: 'KASIR', chef: 'KOKI' };
   const currentBadge = roleLabel[profile?.role ?? 'cashier'] ?? (profile?.role ?? 'cashier').toUpperCase();
   const initials = (fullName || session.user.email || '?').slice(0, 2).toUpperCase();
-  async function save(): Promise<void> { if (!supabase || !fullName.trim()) return; setSaving(true); setMessage(null); setError(null); let path = avatarPath; if (avatar) { path = `${session.user.id}/${crypto.randomUUID()}-${avatar.name}`; const up = await supabase.storage.from('profilepicture').upload(path, avatar, { upsert: false }); if (up.error) { setError(up.error.message); setSaving(false); return; } } const r = await supabase.from('profiles').update({ full_name: fullName.trim(), phone: phone.trim() || null, gender }).eq('id', session.user.id); if (r.error) { setError(r.error.message); setSaving(false); return; } setAvatar(null); setPreviewUrl(null); setMessage('Profil berhasil diperbarui.'); setSaving(false); onSaved(); }
+  useEffect(() => { setFullName(profile?.full_name ?? ''); setPhone(profile?.phone ?? ''); setGender(profile?.gender ?? 'prefer_not_to_say'); setAvatarPath(profile?.avatar_path ?? null); setAvatar(null); setPreviewUrl(null); }, [profile]);
+  async function save(): Promise<void> { if (!supabase || !fullName.trim()) return; setSaving(true); setMessage(null); setError(null); let path = avatarPath; const oldPath = avatarPath; if (avatar) { path = `${session.user.id}/${crypto.randomUUID()}-${avatar.name}`; const up = await supabase.storage.from('profilepicture').upload(path, avatar, { upsert: false }); if (up.error) { setError(up.error.message); setSaving(false); return; } } const r = await supabase.from('profiles').update({ full_name: fullName.trim(), phone: phone.trim() || null, gender, avatar_path: path }).eq('id', session.user.id); if (r.error) { setError(r.error.message); setSaving(false); return; } if (oldPath && oldPath !== path) { await supabase.storage.from('profilepicture').remove([oldPath]); } setAvatarPath(path); setAvatar(null); setPreviewUrl(null); setMessage('Profil berhasil diperbarui.'); setSaving(false); onSaved(); }
   function requestPhoto(): void { const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*'; input.onchange = () => { const f = input.files?.[0]; if (f) { setAvatar(f); setCropOpen(true); } }; input.click(); }
   function clearPhoto(): void { setAvatar(null); setAvatarPath(null); setPreviewUrl(null); setMessage('Foto profil dihapus. Simpan untuk menerapkan.'); }
   return (
@@ -463,9 +540,50 @@ function ProfileView({ session, profile, onSaved }: { session: Session; profile:
           <button disabled={saving || !fullName.trim()} onClick={() => void save()} className="sensory-button mt-6 w-full">{saving ? 'MENYIMPAN...' : 'SIMPAN PERUBAHAN'}</button>
         </div>
       </div>
-      {profile?.role === 'owner' && <StaffAccountForm />}
+      {profile?.role === 'owner' && <Fragment><StaffManager /><StaffAccountForm /></Fragment>}
       <ImageCropDialog open={cropOpen} file={avatar} onCancel={() => { setCropOpen(false); setAvatar(null); }} onConfirm={(result) => { setAvatar(result.file); setPreviewUrl(result.dataUrl); setCropOpen(false); setAvatarPath(null); setMessage('Foto siap — simpan untuk mengunggah.'); }} />
     </section>
+  );
+}
+
+function StaffManager(): React.ReactElement {
+  const [staff, setStaff] = useState<StaffMember[] | null>(null); const [error, setError] = useState<string | null>(null); const [message, setMessage] = useState<string | null>(null); const [resetFor, setResetFor] = useState<string | null>(null); const [resetPassword, setResetPassword] = useState(''); const [saving, setSaving] = useState(false);
+  const roleLabel: Record<string, string> = { owner: 'OWNER', barista: 'BARISTA', cashier: 'KASIR', chef: 'KOKI' };
+  const load = useCallback(async () => { if (!supabase) return; const { data, error: failure } = await supabase.rpc('owner_list_staff'); if (failure) { setError(failure.message); return; } setStaff((data ?? []) as StaffMember[]); }, []);
+  useEffect(() => { void load(); }, [load]);
+  async function resetPasswordFor(id: string): Promise<void> { if (!supabase || resetPassword.length < 8) return; setSaving(true); setError(null); setMessage(null); const { error: failure } = await supabase.rpc('owner_reset_password', { p_user_id: id, p_new_password: resetPassword }); setSaving(false); if (failure) { setError(failure.message); return; } setResetFor(null); setResetPassword(''); setMessage('Password karyawan berhasil diganti.'); }
+  return (
+    <article className="sensory-surface mt-6 p-6">
+      <p className="sensory-label text-[#1784cb]">KHUSUS OWNER</p>
+      <h2 className="mt-1 text-xl font-black">AKUN KARYAWAN</h2>
+      <p className="mt-2 text-sm text-slate-500">Daftar akun karyawan beserta rolenya. Owner dapat mengganti password bila karyawan lupa.</p>
+      {message && <p className="mt-4 text-sm text-green-600">{message}</p>}
+      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+      {!staff ? <p className="mt-4 text-sm text-slate-400">Memuat daftar karyawan...</p> : staff.length === 0 ? <p className="mt-4 text-sm text-slate-400">Belum ada akun karyawan.</p> : (
+        <div className="mt-4 divide-y divide-[#eff6fb] border border-[#cfe4f5]">
+          {staff.map((s) => (
+            <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+              <div className="min-w-0">
+                <b className="block truncate text-sm">{s.full_name}</b>
+                <p className="font-mono text-[10px] text-slate-500">{s.email}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="border border-[#1784cb]/40 bg-white px-2 py-0.5 font-mono text-[9px] font-bold tracking-widest text-[#1784cb]">{roleLabel[s.role] ?? s.role.toUpperCase()}</span>
+                {resetFor === s.id ? (
+                  <span className="flex flex-wrap items-center gap-1">
+                    <input className="border border-[#cfe4f5] p-1.5 font-mono text-[11px]" type="password" minLength={8} placeholder="Password baru (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} />
+                    <button disabled={saving || resetPassword.length < 8} onClick={() => void resetPasswordFor(s.id)} className="sensory-button px-2 py-1 text-[10px]">SIMPAN</button>
+                    <button onClick={() => { setResetFor(null); setResetPassword(''); }} className="sensory-button-outline px-2 py-1 text-[10px]">BATAL</button>
+                  </span>
+                ) : (
+                  <button onClick={() => { setResetFor(s.id); setResetPassword(''); setError(null); }} className="sensory-button-outline px-2 py-1 text-[10px]">RESET PASSWORD</button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </article>
   );
 }
 
