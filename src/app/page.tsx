@@ -252,22 +252,32 @@ function PosView({ categories, products, selected, setSelected, search, setSearc
 }
 
 function Cart({ cart, total, method, setMethod, cash, setCash, cashValue, saving, changeQty, checkout, saveWaitingOrder, waitingOrders, orderItems, onPayWaiting, onCancelWaiting, play, clear, close }: { cart: CartLine[]; total: number; method: 'cash' | 'qris'; setMethod: (m: 'cash' | 'qris') => void; cash: string; setCash: (v: string) => void; cashValue: number; saving: boolean; changeQty: (id: number, step: number) => void; checkout: () => Promise<void>; saveWaitingOrder: () => Promise<void>; waitingOrders: Order[]; orderItems: OrderItem[]; onPayWaiting: (order: Order, method: 'cash' | 'qris', received?: number) => Promise<void>; onCancelWaiting: (order: Order) => Promise<void>; play: (kind: SoundKind) => void; clear: () => void; close: () => void }): React.ReactElement {
+  const [tab, setTab] = useState<'kasir' | 'tunggu'>('kasir');
+  useEffect(() => { if (tab === 'tunggu' && waitingOrders.length === 0) setTab('kasir'); }, [tab, waitingOrders.length]);
   return (
     <aside className="sensory-surface flex min-h-[420px] flex-col p-5">
-      <header className="flex justify-between border-b border-[#cfe4f5] pb-4">
-        <div><p className="sensory-label text-[#1784cb]">PESANAN AKTIF</p><h2 className="mt-1 text-xl font-black">KERANJANG</h2></div>
-        <div className="flex gap-2"><button className="sensory-button-outline lg:hidden" onClick={close}><X className="size-3" /></button><button className="sensory-button-outline" onClick={clear}>HAPUS</button></div>
+      <header className="flex items-center justify-between gap-2 border-b border-[#cfe4f5] pb-4">
+        <div className="flex gap-1.5">
+          <button onClick={() => { play('tap'); setTab('kasir'); }} className={tab === 'kasir' ? 'sensory-button px-4 py-2 text-xs' : 'sensory-button-outline px-4 py-2 text-xs'}>KASIR</button>
+          <button onClick={() => { play('tap'); setTab('tunggu'); }} className={tab === 'tunggu' ? 'sensory-button px-4 py-2 text-xs' : 'sensory-button-outline px-4 py-2 text-xs'}>TUNGGU{waitingOrders.length > 0 && <span className="ml-1.5 rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black text-amber-950">{waitingOrders.length}</span>}</button>
+        </div>
+        <div className="flex gap-2"><button className="sensory-button-outline lg:hidden" onClick={close}><X className="size-3" /></button>{tab === 'kasir' && <button className="sensory-button-outline" onClick={clear}>HAPUS</button>}</div>
       </header>
-      <div className="flex-1 py-3">{cart.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Pilih menu untuk memulai pesanan.</p> : cart.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#e3f0fa] py-3"><div><b className="text-sm">{x.name}</b><p className="text-xs text-[#1784cb]">{money(Number(x.selling_price))}</p></div><div className="flex items-center gap-2"><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, -1)}>-</button><b>{x.quantity}</b><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, 1)}>+</button></div></div>)}</div>
-      <footer className="border-t-2 border-[#1784cb] pt-4">
+      {tab === 'tunggu' ? (
+        <div className="flex-1 overflow-auto py-3">
+          {waitingOrders.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Belum ada pesanan tunggu.</p> : <div className="space-y-2">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div>}
+        </div>
+      ) : (
+        <div className="flex-1 py-3">{cart.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Pilih menu untuk memulai pesanan.</p> : cart.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#e3f0fa] py-3"><div><b className="text-sm">{x.name}</b><p className="text-xs text-[#1784cb]">{money(Number(x.selling_price))}</p></div><div className="flex items-center gap-2"><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, -1)}>-</button><b>{x.quantity}</b><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, 1)}>+</button></div></div>)}</div>
+      )}
+      {tab === 'kasir' && <footer className="border-t-2 border-[#1784cb] pt-4">
         <div className="flex justify-between"><span className="sensory-label">TOTAL</span><b className="text-2xl text-[#1784cb]">{money(total)}</b></div>
         <div className="mt-4 grid grid-cols-2 gap-2"><button className={method === 'cash' ? 'sensory-button' : 'sensory-button-outline'} onClick={() => { play('tap'); setMethod('cash'); }}>CASH</button><button className={method === 'qris' ? 'sensory-button' : 'sensory-button-outline'} onClick={() => { play('tap'); setMethod('qris'); }}>QRIS</button></div>
         {method === 'cash' && <div className="mt-3"><div className="flex items-center gap-2"><input className="min-w-0 flex-1 border border-[#cfe4f5] p-3" inputMode="numeric" placeholder="Uang diterima" value={cash} onChange={(e) => setCash(e.target.value)} /><button className="sensory-button-outline shrink-0 px-3 py-3 text-xs" onClick={() => { play('tap'); setCash(String(total)); }}>UANG PAS</button></div>
           <div className="mt-2 grid grid-cols-5 gap-1">{[5000, 10000, 20000, 50000, 100000].map((denom) => <button key={denom} className="sensory-button-outline px-0 py-1.5 font-mono text-[10px]" onClick={() => { play('tap'); setCash(String(cashValue + denom)); }}>{denom / 1000}K</button>)}</div></div>}
         {method === 'cash' && cashValue > 0 && <p className="mt-2 text-xs">Kembalian: <b>{money(Math.max(0, cashValue - total))}</b></p>}
-        <div className="mt-5 grid grid-cols-2 gap-2"><button disabled={!cart.length || saving} onClick={() => void saveWaitingOrder()} className="sensory-button-outline">SIMPAN TUNGGU</button><button disabled={!cart.length || saving || (method === 'cash' && cashValue < total)} onClick={() => void checkout()} className="sensory-button">{saving ? 'MEMPROSES...' : 'BAYAR SEKARANG'}</button></div>
-        {waitingOrders.length > 0 && <div className="mt-5 border-t border-[#cfe4f5] pt-4"><p className="sensory-label text-amber-600">PESANAN TUNGGU ({waitingOrders.length})</p><div className="mt-2 max-h-96 space-y-2 overflow-auto">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div></div>}
-      </footer>
+        <div className="mt-5 grid grid-cols-2 gap-2"><button disabled={!cart.length || saving} onClick={() => { void saveWaitingOrder(); setTab('tunggu'); }} className="sensory-button-outline">SIMPAN TUNGGU</button><button disabled={!cart.length || saving || (method === 'cash' && cashValue < total)} onClick={() => void checkout()} className="sensory-button">{saving ? 'MEMPROSES...' : 'BAYAR SEKARANG'}</button></div>
+      </footer>}
     </aside>
   );
 }

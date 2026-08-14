@@ -67,6 +67,12 @@ code, pre, .font-mono, .sensory-label { font-family: var(--font-geist-mono), ui-
   html.dark .text-red-600 { color: #f87171 !important; }
   html.dark .text-red-700 { color: #f87171 !important; }
   html.dark .text-emerald-700 { color: #34d399 !important; }
+  html.dark .bg-amber-50 { background-color: #2b2113 !important; }
+  html.dark .bg-amber-100 { background-color: #33250f !important; }
+  html.dark .border-amber-200 { border-color: #4a3a1c !important; }
+  html.dark .border-amber-300 { border-color: #5c4a22 !important; }
+  html.dark .text-amber-600 { color: #fbbf24 !important; }
+  html.dark .text-amber-700 { color: #fcd34d !important; }
 
   /* Sensory components */
   html.dark .sensory-surface { background-color: #111a2c !important; box-shadow: none !important; }
