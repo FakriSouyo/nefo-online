@@ -1,5 +1,10 @@
 /* Print styles for clean NEFO reports (PDF export via window.print()). */
 
+/* Hidden on screen — only visible in the printed PDF. */
+.print-only {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4;
@@ -44,6 +49,11 @@
     page-break-inside: avoid;
   }
 
+  /* Reveal print-only sections (e.g. full per-day item detail) on paper. */
+  .print-only {
+    display: block !important;
+  }
+
   h1,
   h2,
   h3,
@@ -68,4 +78,7 @@
   .page-break-before { page-break-before: always; }
   .page-break-after { page-break-after: always; }
   .no-page-break { page-break-inside: avoid; }
+
+  /* Pull the "PROFIT HARIAN SEDERHANA" + transaction list to the top. */
+  .print-order-first { order: -1 !important; }
 }

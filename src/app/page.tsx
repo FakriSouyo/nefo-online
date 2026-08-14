@@ -357,6 +357,8 @@ function DashboardView({ revenue, cogs, profit, orders, ingredients, products, i
 }
 
 function ReportsView({ orders, orderItems, purchases, ingredients, expenses, target, setTarget, saveTarget, isOwner }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; ingredients: Ingredient[]; expenses: Expense[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void>; isOwner: boolean }): React.ReactElement {
+  const DAY_PAGE_SIZE = 8;
+  const [dayPage, setDayPage] = useState(1);
   const [now, setNow] = useState(() => new Date());
   const fmt = (v: number) => (isOwner ? money(v) : '••••••');
   const fmtPct = (v: number) => (isOwner ? `${v}%` : '•••%');
@@ -372,8 +374,11 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
   for (const o of orders) { const k = dayKey(o.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); daily.set(k, d); }
   for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = dayKey(it.orders.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); daily.set(k, d); }
   const rows = [...daily.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ day: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
-  const todayRow = rows.find((r) => r.day === today); const todaySales = todayRow?.sales ?? 0; const todayCogs = todayRow?.cogs ?? 0; const todayProfit = todaySales - todayCogs; const todayMargin = todaySales > 0 ? Math.round((todayProfit / todaySales) * 100) : 0; const goalPct = target > 0 ? Math.min(100, Math.round((todaySales / target) * 100)) : 0;
-  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedExpenseItems = expenses.filter((expense) => expense.date === selectedDay); const selectedExpense = selectedExpenseItems.reduce((sum, expense) => sum + Number(expense.amount), 0); const simpleProfit = selectedSales - selectedExpense;
+  const todayRow = rows.find((r) => r.day === today); const todaySales = todayRow?.sales ?? 0; const goalPct = target > 0 ? Math.min(100, Math.round((todaySales / target) * 100)) : 0;
+  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedCogs = selectedRow?.cogs ?? 0; const selectedProfit = selectedSales - selectedCogs; const selectedMargin = selectedSales > 0 ? Math.round((selectedProfit / selectedSales) * 100) : 0; const selectedExpenseItems = expenses.filter((expense) => expense.date === selectedDay); const selectedExpense = selectedExpenseItems.reduce((sum, expense) => sum + Number(expense.amount), 0); const simpleProfit = selectedSales - selectedExpense;
+  const itemsByOrder = useMemo(() => { const map = new Map<number, OrderItem[]>(); for (const it of orderItems) { if (it.orders?.status !== 'paid') continue; const list = map.get(it.order_id) ?? []; list.push(it); map.set(it.order_id, list); } return map; }, [orderItems]);
+  const selectedOrders = useMemo(() => orders.filter((o) => dayKey(o.created_at) === selectedDay).sort((a, b) => a.created_at.localeCompare(b.created_at)), [orders, selectedDay]);
+  const dayRows = rows.filter((r) => r.day === selectedDay); const dayPageCount = Math.max(1, Math.ceil(dayRows.length / DAY_PAGE_SIZE)); const dayPageSafe = Math.min(dayPage, dayPageCount); const dayPageRows = dayRows.slice((dayPageSafe - 1) * DAY_PAGE_SIZE, dayPageSafe * DAY_PAGE_SIZE);
   const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return isoDate(d); }); const maxSales = Math.max(1, ...days.map((d) => daily.get(d)?.sales ?? 0));
   const [period, setPeriod] = useState<'daily' | 'monthly'>('daily');
   const monthKey = (iso: string) => isoMonth(new Date(iso));
@@ -384,32 +389,57 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
   const currentMonth = isoMonth(now);
   const [selectedMonth, setSelectedMonth] = useState(() => isoMonth(new Date()));
   useEffect(() => { setSelectedMonth(currentMonth); }, [currentMonth]);
-  const monthSalesTotal = monthRows.reduce((n, r) => n + r.sales, 0); const monthCogsTotal = monthRows.reduce((n, r) => n + r.cogs, 0); const monthProfitTotal = monthSalesTotal - monthCogsTotal; const monthMarginTotal = monthSalesTotal > 0 ? Math.round((monthProfitTotal / monthSalesTotal) * 100) : 0;
+  const [expandedDays, setExpandedDays] = useState<ReadonlySet<string>>(new Set());
+  const toggleDay = (day: string): void => setExpandedDays((prev) => { const next = new Set(prev); if (next.has(day)) next.delete(day); else next.add(day); return next; });
+  useEffect(() => { if (dayPage > dayPageCount) setDayPage(dayPageCount); }, [dayPage, dayPageCount]);
+  const monthSalesTotal = monthRows.reduce((n, r) => n + r.sales, 0); const monthCogsTotal = monthRows.reduce((n, r) => n + r.cogs, 0); const monthProfitTotal = monthSalesTotal - monthCogsTotal;
+  // Per-day breakdown of the SELECTED month (every calendar day) plus the
+  // items sold each day — feeds the "Laporan per hari" table, the item
+  // detail list, and the monthly CSV/PDF export.
+  const daysInSelectedMonth = new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate();
+  const monthDaily = (() => {
+    const byDay = new Map<string, { count: number; sales: number; cogs: number; items: Map<string, { qty: number; revenue: number }> }>();
+    for (const o of orders) { if (monthKey(o.created_at) !== selectedMonth) continue; const k = dayKey(o.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, cogs: 0, items: new Map() }; d.count += 1; d.sales += Number(o.total); byDay.set(k, d); }
+    for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; if (monthKey(it.orders.created_at) !== selectedMonth) continue; const k = dayKey(it.orders.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, cogs: 0, items: new Map() }; d.cogs += Number(it.cogs_at_sale); const item = d.items.get(it.product_name) ?? { qty: 0, revenue: 0 }; item.qty += it.quantity; item.revenue += Number(it.unit_price) * it.quantity; d.items.set(it.product_name, item); byDay.set(k, d); }
+    const rows: Array<{ day: string; count: number; itemQty: number; sales: number; cogs: number; profit: number; margin: number; items: Array<{ name: string; qty: number; revenue: number }> }> = [];
+    for (let day = 1; day <= daysInSelectedMonth; day++) {
+      const key = `${selectedMonth}-${String(day).padStart(2, '0')}`;
+      const d = byDay.get(key);
+      const items = d ? [...d.items.entries()].sort((a, b) => b[1].revenue - a[1].revenue).map(([name, v]) => ({ name, qty: v.qty, revenue: v.revenue })) : [];
+      const sales = d?.sales ?? 0; const cogs = d?.cogs ?? 0;
+      rows.push({ day: key, count: d?.count ?? 0, itemQty: items.reduce((n, i) => n + i.qty, 0), sales, cogs, profit: sales - cogs, margin: sales > 0 ? Math.round(((sales - cogs) / sales) * 100) : 0, items });
+    }
+    return rows;
+  })();
+  const selectedMonthSales = monthDaily.reduce((n, r) => n + r.sales, 0); const selectedMonthCogs = monthDaily.reduce((n, r) => n + r.cogs, 0); const selectedMonthProfit = selectedMonthSales - selectedMonthCogs; const selectedMonthMargin = selectedMonthSales > 0 ? Math.round((selectedMonthProfit / selectedMonthSales) * 100) : 0;
+  const monthLabel = new Date(`${selectedMonth}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase();
+  const monthDaysWithItems = monthDaily.filter((r) => r.items.length > 0);
   return (
-    <section>
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <section className="flex flex-col">
+      <div className="print-hide flex flex-wrap items-end justify-between gap-4">
         <div><p className="sensory-label text-[#1784cb]">Operasional · LIVE DATABASE</p><h1 className="mt-1 text-3xl font-black">DASHBOARD OUTLET</h1></div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex border border-[#cfe4f5]"><button className={period === 'daily' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => setPeriod('daily')}>Harian</button><button className={period === 'monthly' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => setPeriod('monthly')}>Bulanan</button></div>
+          <div className="flex border border-[#cfe4f5]"><button className={period === 'daily' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => { setPeriod('daily'); setDayPage(1); }}>Harian</button><button className={period === 'monthly' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => { setPeriod('monthly'); setDayPage(1); }}>Bulanan</button></div>
           <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>{period === 'monthly' ? 'BULAN' : 'TANGGAL'}</span>{period === 'monthly' ? <input max={currentMonth} className="bg-transparent text-[11px] text-slate-900 outline-none" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /> : <input max={today} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} />}</label>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => { const csv = period === 'monthly' ? ['BULAN,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...monthRows.map((r) => `${r.month},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n') : ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
+            <button onClick={() => { const csv = period === 'monthly' ? ['BULAN,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...monthRows.map((r) => `${r.month},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`), '', `LAPORAN PER HARI (${selectedMonth})`, 'TANGGAL,TRANSAKSI,ITEM TERJUAL,PENJUALAN,COGS,PROFIT,MARGIN', ...monthDaily.map((r) => `${r.day},${r.count},${r.itemQty},${r.sales},${r.cogs},${r.profit},${r.margin}%`), '', `DETAIL ITEM TERJUAL (${selectedMonth})`, 'TANGGAL,ITEM,QTY,TOTAL', ...monthDaily.flatMap((r) => r.items.map((i) => `${r.day},"${i.name.replace(/"/g, '""')}",${i.qty},${i.revenue}`))].join('\n') : ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
             <button onClick={() => window.print()} className="sensory-button-outline"><FileSpreadsheet className="size-3.5" /> PDF</button>
           </div>
         </div>
       </div>
-      <article className="mt-6 border border-[#cfe4f5] bg-white p-5">
+      <article className="print-hide mt-6 border border-[#cfe4f5] bg-white p-5">
         <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-bold">TARGET PENJUALAN HARI INI</h2><p className="font-mono text-[10px] text-slate-500">{now.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}<span className="mx-1">·</span><span className="text-[#1784cb]">{now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></p></div>
         <div className="mt-4 flex flex-wrap items-end gap-3"><label className="font-mono text-[10px] text-slate-500">GOAL (Rp)<input min="0" className="mt-1 block w-40 border border-[#cfe4f5] p-2 text-sm" type="number" value={target || ''} onChange={(e) => setTarget(Number(e.target.value))} /></label><button onClick={() => void saveTarget(target)} className="sensory-button">Simpan goal</button></div>
         <div className="mt-4"><div className="mb-1 flex justify-between font-mono text-[10px]"><span>{fmt(todaySales)} / {fmt(target)}</span><span>{goalPct}%</span></div><div className="h-3 overflow-hidden bg-zinc-100"><div className="h-full bg-[#1784cb] transition-all" style={{ width: `${goalPct}%` }} /></div></div>
       </article>
-      <div className="mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-4">
-        <ReportMetric label={period === 'monthly' ? 'PENJUALAN BULAN INI' : 'PENJUALAN HARI INI'} value={fmt(period === 'monthly' ? monthSalesTotal : todaySales)} />
-        <ReportMetric label="PROFIT (TABEL)" value={fmt(period === 'monthly' ? monthProfitTotal : todayProfit)} />
-        <ReportMetric label="COGS (TABEL)" value={fmt(period === 'monthly' ? monthCogsTotal : todayCogs)} />
-        <ReportMetric label="MARGIN" value={fmtPct(period === 'monthly' ? monthMarginTotal : todayMargin)} />
+      <div className="print-hide mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-4">
+        <ReportMetric label={period === 'monthly' ? 'PENJUALAN BULAN DIPILIH' : 'PENJUALAN HARI INI'} value={fmt(period === 'monthly' ? selectedMonthSales : selectedSales)} />
+        <ReportMetric label={period === 'monthly' ? 'PROFIT (BULAN)' : 'PROFIT (TABEL)'} value={fmt(period === 'monthly' ? selectedMonthProfit : selectedProfit)} />
+        <ReportMetric label={period === 'monthly' ? 'COGS (BULAN)' : 'COGS (TABEL)'} value={fmt(period === 'monthly' ? selectedMonthCogs : selectedCogs)} />
+        <ReportMetric label="MARGIN" value={fmtPct(period === 'monthly' ? selectedMonthMargin : selectedMargin)} />
       </div>
       {period === 'monthly' ? (
+        <Fragment>
         <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
           <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN BULANAN</h2></div>
           <table className="w-full min-w-[640px] text-left text-xs">
@@ -417,20 +447,66 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
             <tbody>{monthRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : monthRows.map((r) => <tr key={r.month} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(`${r.month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
           </table>
         </article>
+        <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
+          <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN PER HARI · {monthLabel}</h2><p className="mt-1 font-mono text-[10px] text-slate-400">Klik baris tanggal untuk melihat detail item terjual.</p></div>
+          <table className="w-full min-w-[760px] text-left text-xs">
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">ITEM TERJUAL</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
+            <tbody>{monthDaily.map((r) => (
+              <Fragment key={r.day}>
+                <tr onClick={() => toggleDay(r.day)} className={`cursor-pointer border-t border-[#cfe4f5] transition-colors hover:bg-[#f2f8fd] ${expandedDays.has(r.day) ? 'bg-[#eef7fd]' : ''}`}>
+                  <td className="p-3 font-mono"><span className="inline-flex items-center gap-1.5"><ChevronDown className={`size-3 text-slate-400 transition-transform ${expandedDays.has(r.day) ? 'rotate-180' : ''}`} />{new Date(`${r.day}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'short', day: 'numeric', month: 'short' })}</span></td>
+                  <td className="p-3">{r.count}</td>
+                  <td className="p-3">{r.itemQty}</td>
+                  <td className="p-3 font-bold">{money(r.sales)}</td>
+                  <td className="p-3">{money(r.cogs)}</td>
+                  <td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td>
+                  <td className="p-3 font-mono">{r.margin}%</td>
+                </tr>
+                {expandedDays.has(r.day) && r.items.length > 0 && (
+                  <tr className="border-t border-[#eef5fc] bg-[#f8fbff]">
+                    <td colSpan={7} className="p-3 pl-9">
+                      <div className="space-y-1">{r.items.map((i) => (
+                        <div key={i.name} className="flex items-center justify-between gap-3 text-xs">
+                          <span className="text-slate-600">{i.qty} × {i.name}</span>
+                          <span className="font-mono font-bold text-[#1784cb]">{money(i.revenue)}</span>
+                        </div>
+                      ))}</div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}</tbody>
+            <tfoot><tr className="border-t-2 border-[#1784cb] bg-[#f2f8fd]"><td className="p-3 font-bold">TOTAL BULAN</td><td className="p-3 font-bold">{monthDaily.reduce((n, r) => n + r.count, 0)}</td><td className="p-3 font-bold">{monthDaily.reduce((n, r) => n + r.itemQty, 0)}</td><td className="p-3 font-bold">{money(selectedMonthSales)}</td><td className="p-3 font-bold">{money(selectedMonthCogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(selectedMonthProfit)}</td><td className="p-3 font-mono font-bold">{selectedMonthMargin}%</td></tr></tfoot>
+          </table>
+        </article>
+        <article className="print-only mt-6 border border-[#cfe4f5] bg-white">
+          <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">DETAIL ITEM TERJUAL PER HARI · {monthLabel}</h2></div>
+          {monthDaysWithItems.length === 0 ? <p className="p-8 text-center text-sm text-slate-400">Tidak ada item terjual pada bulan ini.</p> : monthDaysWithItems.map((r) => (
+            <div key={r.day} className="no-page-break border-t border-[#cfe4f5] p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="font-bold">{new Date(`${r.day}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h3><span className="font-mono text-[10px] text-slate-500">{r.count} TRANSAKSI · {r.itemQty} ITEM · {money(r.sales)}</span></div>
+              <table className="mt-3 w-full text-left text-xs">
+                <thead className="font-mono text-[10px] tracking-widest text-slate-500"><tr><th className="border-b border-[#e5f1fa] pb-2">ITEM</th><th className="border-b border-[#e5f1fa] pb-2 text-right">QTY</th><th className="border-b border-[#e5f1fa] pb-2 text-right">TOTAL</th></tr></thead>
+                <tbody>{r.items.map((i) => <tr key={i.name} className="border-b border-[#eef5fc]"><td className="py-2">{i.name}</td><td className="py-2 text-right font-mono">{i.qty}</td><td className="py-2 text-right font-mono font-bold text-[#1784cb]">{money(i.revenue)}</td></tr>)}</tbody>
+              </table>
+            </div>
+          ))}
+        </article>
+        </Fragment>
       ) : (
         <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
           <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN HARIAN</h2></div>
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
-            <tbody>{rows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : rows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+            <tbody>{dayRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : dayPageRows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
           </table>
+          {dayRows.length > DAY_PAGE_SIZE && <div className="print-hide flex items-center justify-between border-t border-[#cfe4f5] p-3"><span className="font-mono text-[10px] text-slate-500">HALAMAN {dayPageSafe} / {dayPageCount}</span><div className="flex gap-1"><button className="sensory-button-outline px-2 py-1 text-[10px]" disabled={dayPageSafe <= 1} onClick={() => setDayPage((p) => Math.max(1, p - 1))}>SEBELUMNYA</button><button className="sensory-button-outline px-2 py-1 text-[10px]" disabled={dayPageSafe >= dayPageCount} onClick={() => setDayPage((p) => Math.min(dayPageCount, p + 1))}>BERIKUTNYA</button></div></div>}
         </article>
       )}
       <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <article className="print-hide border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">GRAFIK HARIAN (7 HARI)</h2><div className="mt-6 flex h-44 items-end justify-between gap-2 border-b border-[#cfe4f5] sm:gap-3">{days.map((d) => { const sales = daily.get(d)?.sales ?? 0; return <div key={d} className="flex flex-1 flex-col items-center gap-2"><i className="w-full bg-[#1784cb]" style={{ height: `${Math.max(4, Math.round((sales / maxSales) * 160))}px` }} /><span className="font-mono text-[8px] sm:text-[9px]">{d.slice(8)}</span></div>; })}</div></article>
-        <article className="border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">BAHAN MENIPIS</h2>{low.length === 0 ? <p className="py-8 text-center text-xs text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#cfe4f5] py-4"><div><p className="text-xs font-bold">{x.name}</p><p className="font-mono text-[10px] text-zinc-500">{x.current_stock} {x.unit} · min. {x.minimum_stock}</p></div><span className="bg-[#fff1f1] px-2 py-1 font-mono text-[9px] text-[#dc2626]">MENIPIS</span></div>)}</article>
+        {period === 'daily' && <article className="border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">BAHAN MENIPIS</h2>{low.length === 0 ? <p className="py-8 text-center text-xs text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#cfe4f5] py-4"><div><p className="text-xs font-bold">{x.name}</p><p className="font-mono text-[10px] text-zinc-500">{x.current_stock} {x.unit} · min. {x.minimum_stock}</p></div><span className="bg-[#fff1f1] px-2 py-1 font-mono text-[9px] text-[#dc2626]">MENIPIS</span></div>)}</article>}
       </div>
-      <article className="sensory-surface mt-6 p-5">
+      <article className="print-hide sensory-surface mt-6 p-5">
         <p className="sensory-label text-[#1784cb]">RANGKUMAN TOTAL PENDAPATAN</p>
         <h2 className="mt-1 text-xl font-black">RINGKASAN KEUANGAN</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -440,13 +516,28 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
           <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PROFIT</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthProfitTotal : rows.reduce((n, r) => n + r.profit, 0))}</b></div>
         </div>
       </article>
-      <article className="mt-6 border-2 border-[#1784cb] bg-white p-5">
+      {period === 'daily' && (
+      <article className="print-order-first mt-6 border-2 border-[#1784cb] bg-white p-5">
         <p className="sensory-label text-[#1784cb]">SIMPLE MODE · {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
         <h2 className="mt-1 text-xl font-black">PROFIT HARIAN SEDERHANA</h2>
         <p className="mt-2 text-sm text-slate-500">Pendapatan transaksi dibayar dikurangi pengeluaran pada tanggal yang dipilih.</p>
         <div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="sensory-label">PENDAPATAN</p><b className="mt-2 block text-xl text-[#1784cb]">{money(selectedSales)}</b></div><div className="border border-red-200 bg-red-50 p-4"><p className="sensory-label text-red-600">PENGELUARAN</p><b className="mt-2 block text-xl text-red-700">{money(selectedExpense)}</b></div><div className={`border p-4 ${simpleProfit >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}><p className="sensory-label">PROFIT SIMPLE</p><b className={`mt-2 block text-xl ${simpleProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money(simpleProfit)}</b></div></div>
-        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PENGELUARAN</p><h3 className="mt-1 font-bold">{selectedExpenseItems.length} pengeluaran pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedExpenseItems.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pengeluaran pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedExpenseItems.map((expense) => <div key={expense.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{expense.name}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{expense.category}</p></div><b className="shrink-0 text-red-700">{money(Number(expense.amount))}</b></div>)}</div></div>
+        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PENGELUARAN</p><h3 className="mt-1 font-bold">{selectedExpenseItems.length} pengeluaran pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedExpenseItems.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pengeluaran pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedExpenseItems.map((expense) => <div key={expense.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{expense.name}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{expense.category}</p></div><b className="shrink-0 text-red-700">{money(Number(expense.amount))}</b></div>)}</div></div>      </article>
+      )}
+
+      {period === 'daily' && (
+      <article className="print-order-first mt-6 border border-[#cfe4f5] bg-white p-5">
+        <p className="sensory-label text-[#1784cb]">DAFTAR TRANSAKSI</p>
+        <h2 className="mt-1 text-xl font-black">TRANSAKSI PADA TANGGAL INI</h2>
+        <p className="mt-2 text-sm text-slate-500">{selectedOrders.length} transaksi · {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        <div className="mt-4 divide-y divide-[#e5f1fa]">{selectedOrders.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada transaksi pada tanggal ini.</p> : selectedOrders.map((order) => { const items = itemsByOrder.get(order.id) ?? []; return (
+          <div key={order.id} className="py-3">
+            <div className="flex items-center justify-between gap-3"><div><b className="text-sm">{order.order_number}</b><p className="font-mono text-[10px] text-slate-500">{new Date(order.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p></div><b className="text-sm text-[#1784cb]">{money(Number(order.total))}</b></div>
+            <div className="mt-2 space-y-1 border-t border-[#eef5fc] pt-2">{items.length === 0 ? <p className="text-xs text-slate-400">Item tidak tersedia.</p> : items.map((it, index) => <div key={index} className="flex justify-between gap-3 text-xs"><span>{it.quantity} × {it.product_name}</span><span className="font-mono">{money(Number(it.unit_price) * it.quantity)}</span></div>)}</div>
+          </div>
+        ); })}</div>
       </article>
+      )}
     </section>
   );
 }
