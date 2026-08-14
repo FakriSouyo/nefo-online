@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { AlertTriangle, BarChart3, Banknote, Bell, CheckCircle2, ChevronDown, CreditCard, Download, FileSpreadsheet, Info, LayoutDashboard, LogOut, Package, Plus, ReceiptText, Search, Settings2, ShoppingBag, Trash2, Trophy, UserRound, UtensilsCrossed, Wallet, X, XCircle } from 'lucide-react';
+import { AlertTriangle, BarChart3, Banknote, Bell, CheckCircle2, ChevronDown, CreditCard, Download, FileSpreadsheet, Info, LayoutDashboard, LogOut, Moon, Package, PanelLeftClose, PanelLeftOpen, Plus, ReceiptText, Search, Settings2, ShoppingBag, Sun, Trash2, Trophy, UserRound, UtensilsCrossed, Wallet, X, XCircle } from 'lucide-react';
 import { supabase } from './supabase';
 import { InventoryManager } from './inventory-manager';
 import { MenuCogsManager } from './menu-cogs-manager';
@@ -14,7 +14,6 @@ import { ImageCropDialog } from '@/components/ui/image-crop-dialog';
 type View = 'dashboard' | 'pos' | 'history' | 'stock' | 'menu' | 'reports' | 'expenses' | 'profile';
 type Category = { id: number; name: string };
 type Product = { id: number; name: string; selling_price: number | string; emoji: string; category_id: number | null; cogs?: number | string };
-type Ingredient = { id: number; name: string; unit: string; current_stock: number | string; minimum_stock: number | string; average_cost: number | string };
 type Order = { id: number; order_number: string; total: number | string; status: string; created_at: string };
 type CartLine = Product & { quantity: number };
 type Profile = { full_name: string; role: string; gender: string | null; phone: string | null; avatar_path: string | null };
@@ -47,10 +46,15 @@ const SOUND_ROLES: Record<SoundKind, SoundRole> = { tap: 'interaction.tap', navi
 
 export default function Home(): React.ReactElement {
   const [session, setSession] = useState<Session | null>(null); const [ready, setReady] = useState(false); const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>('dashboard'); const [categories, setCategories] = useState<Category[]>([]); const [products, setProducts] = useState<Product[]>([]); const [ingredients, setIngredients] = useState<Ingredient[]>([]); const [orders, setOrders] = useState<Order[]>([]); const [waitingOrders, setWaitingOrders] = useState<Order[]>([]); const [profile, setProfile] = useState<Profile | null>(null); const [notifications, setNotifications] = useState<Notification[]>([]);   const [orderItems, setOrderItems] = useState<OrderItem[]>([]); const [payments, setPayments] = useState<Payment[]>([]);   const [purchases, setPurchases] = useState<Purchase[]>([]); const [target, setTarget] = useState(0); const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [view, setView] = useState<View>('dashboard'); const [categories, setCategories] = useState<Category[]>([]); const [products, setProducts] = useState<Product[]>([]); const [orders, setOrders] = useState<Order[]>([]); const [waitingOrders, setWaitingOrders] = useState<Order[]>([]); const [profile, setProfile] = useState<Profile | null>(null); const [notifications, setNotifications] = useState<Notification[]>([]);   const [orderItems, setOrderItems] = useState<OrderItem[]>([]); const [payments, setPayments] = useState<Payment[]>([]);   const [purchases, setPurchases] = useState<Purchase[]>([]); const [target, setTarget] = useState(0); const [expenses, setExpenses] = useState<Expense[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null); const [search, setSearch] = useState(''); const [cart, setCart] = useState<CartLine[]>([]); const [cartOpen, setCartOpen] = useState(false); const [method, setMethod] = useState<'cash' | 'qris'>('cash'); const [cash, setCash] = useState(''); const [saving, setSaving] = useState(false); const [notifOpen, setNotifOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const toastId = useRef(0); const notifiedLow = useRef(new Set<number>());
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [dark, setDark] = useState(false);
+  useEffect(() => { const stored = window.localStorage.getItem('nefo-theme'); setDark(stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches); }, []);
+  useEffect(() => { document.documentElement.classList.toggle('dark', dark); window.localStorage.setItem('nefo-theme', dark ? 'dark' : 'light'); }, [dark]);
+  const toastId = useRef(0);
   const { playSound } = useSensoryUI();
   const play = useCallback((kind: SoundKind, volume = 0.55) => { void playSound(SOUND_ROLES[kind], { volume }); }, [playSound]);
 
@@ -60,15 +64,10 @@ export default function Home(): React.ReactElement {
     setToasts((list) => [...list.slice(-2), { id, kind, title, body }]);
     window.setTimeout(() => setToasts((list) => list.filter((t) => t.id !== id)), 4800);
   }, []);
-  const refresh = useCallback(async (): Promise<void> => { if (!supabase || !session) return; const [a, b, c, d, e, f, g, h, i, j, k, l] = await Promise.all([supabase.from('categories').select('id,name').order('name'), supabase.from('products').select('id,name,selling_price,emoji,category_id,cogs').eq('active', true).order('name'), supabase.from('ingredients').select('id,name,unit,current_stock,minimum_stock,average_cost').order('name'), fetchAllRows<Order>((from, to) => supabase!.from('orders').select('id,order_number,total,status,created_at').eq('status', 'paid').order('created_at', { ascending: false }).range(from, to)), supabase.from('profiles').select('full_name,role,gender,phone,avatar_path').eq('id', session.user.id).maybeSingle(), supabase.from('notifications').select('id,type,title,body,ingredient_id,is_read,created_at').order('created_at', { ascending: false }).limit(20), fetchAllRows<OrderItem>((from, to) => supabase!.from('order_items').select('order_id,product_name,quantity,unit_price,cogs_at_sale,orders(status,created_at)').range(from, to)), supabase.from('outlet_settings').select('daily_revenue_target').eq('id', true).maybeSingle(), fetchAllRows<Payment>((from, to) => supabase!.from('payments').select('order_id,method').range(from, to)), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'waiting').order('created_at', { ascending: false }), fetchAllRows<Purchase>((from, to) => supabase!.from('stock_purchases').select('id,purchased_at,input_quantity,input_unit,total_price,note,ingredients(name)').order('purchased_at', { ascending: false }).range(from, to)), supabase.from('expenses').select('id,date,name,category,amount').order('date', { ascending: false })]); setCategories((a.data ?? []) as Category[]); setProducts((b.data ?? []) as Product[]); setIngredients((c.data ?? []) as Ingredient[]); setOrders((d.data ?? []) as Order[]); setProfile(e.data as Profile | null); setNotifications((f.data ?? []) as Notification[]); setOrderItems((g.data ?? []) as unknown as OrderItem[]); setTarget((h.data?.daily_revenue_target ?? 0) as number); setPayments((i.data ?? []) as Payment[]); setWaitingOrders((j.data ?? []) as Order[]); setPurchases((k.data ?? []) as unknown as Purchase[]); setExpenses((l.data ?? []) as Expense[]); const firstError = [a, b, c, d, e, f, g, h, i, j, k, l].find((r) => r.error)?.error?.message; if (firstError) setError(firstError); }, [session]);
+  const refresh = useCallback(async (): Promise<void> => { if (!supabase || !session) return; const [a, b, c, d, e, f, g, h, i, j, k] = await Promise.all([supabase.from('categories').select('id,name').order('name'), supabase.from('products').select('id,name,selling_price,emoji,category_id,cogs').eq('active', true).order('name'), fetchAllRows<Order>((from, to) => supabase!.from('orders').select('id,order_number,total,status,created_at').eq('status', 'paid').order('created_at', { ascending: false }).range(from, to)), supabase.from('profiles').select('full_name,role,gender,phone,avatar_path').eq('id', session.user.id).maybeSingle(), supabase.from('notifications').select('id,type,title,body,ingredient_id,is_read,created_at').order('created_at', { ascending: false }).limit(20), fetchAllRows<OrderItem>((from, to) => supabase!.from('order_items').select('order_id,product_name,quantity,unit_price,cogs_at_sale,orders(status,created_at)').range(from, to)), supabase.from('outlet_settings').select('daily_revenue_target').eq('id', true).maybeSingle(), fetchAllRows<Payment>((from, to) => supabase!.from('payments').select('order_id,method').range(from, to)), supabase.from('orders').select('id,order_number,total,status,created_at').eq('status', 'waiting').order('created_at', { ascending: false }), fetchAllRows<Purchase>((from, to) => supabase!.from('stock_purchases').select('id,purchased_at,input_quantity,input_unit,total_price,note,ingredients(name)').order('purchased_at', { ascending: false }).range(from, to)), supabase.from('expenses').select('id,date,name,category,amount').order('date', { ascending: false })]); setCategories((a.data ?? []) as Category[]); setProducts((b.data ?? []) as Product[]); setOrders((c.data ?? []) as Order[]); setProfile(d.data as Profile | null); setNotifications((e.data ?? []) as Notification[]); setOrderItems((f.data ?? []) as unknown as OrderItem[]); setTarget((g.data?.daily_revenue_target ?? 0) as number); setPayments((h.data ?? []) as Payment[]); setWaitingOrders((i.data ?? []) as Order[]); setPurchases((j.data ?? []) as unknown as Purchase[]); setExpenses((k.data ?? []) as Expense[]); const firstError = [a, b, c, d, e, f, g, h, i, j, k].find((r) => r.error)?.error?.message; if (firstError) setError(firstError); }, [session]);
   useEffect(() => { if (refresh) void refresh(); }, [refresh]);
-  useEffect(() => {
-    const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
-    const lowIds = new Set(low.map((x) => x.id));
-    for (const x of low) { if (!notifiedLow.current.has(x.id)) { notifiedLow.current.add(x.id); pushToast('warning', 'Stok menipis', `${x.name} tersisa ${x.current_stock} ${x.unit}. Segera restock.`); } }
-    for (const id of notifiedLow.current) if (!lowIds.has(id)) notifiedLow.current.delete(id);
-  }, [ingredients, pushToast]);
-  const visible = useMemo(() => products.filter((item) => (selectedCategory === null || item.category_id === selectedCategory) && item.name.toLowerCase().includes(search.toLowerCase())), [products, selectedCategory, search]); const total = cart.reduce((sum, line) => sum + Number(line.selling_price) * line.quantity, 0); const cashValue = Number(cash.replace(/\D/g, '')) || 0; const revenue = orders.reduce((sum, order) => sum + Number(order.total), 0); const cogsPaid = orderItems.filter((item) => item.orders?.status === 'paid').reduce((sum, item) => sum + Number(item.cogs_at_sale), 0); const profit = revenue - cogsPaid; const unread = notifications.filter((n) => !n.is_read).length;
+
+  const soldQty = useMemo(() => { const map = new Map<string, number>(); for (const it of orderItems) { if (it.orders?.status !== 'paid') continue; map.set(it.product_name, (map.get(it.product_name) ?? 0) + it.quantity); } return map; }, [orderItems]); const visible = useMemo(() => products.filter((item) => (selectedCategory === null || item.category_id === selectedCategory) && item.name.toLowerCase().includes(search.toLowerCase())).sort((x, y) => ((soldQty.get(y.name) ?? 0) - (soldQty.get(x.name) ?? 0)) || x.name.localeCompare(y.name)), [products, selectedCategory, search, soldQty]); const total = cart.reduce((sum, line) => sum + Number(line.selling_price) * line.quantity, 0); const cashValue = Number(cash.replace(/\D/g, '')) || 0; const unread = notifications.filter((n) => !n.is_read).length;
   function navigate(next: View): void { play('tap'); setView(next); setCartOpen(false); }
   function add(product: Product): void { play('tap'); setCart((current) => current.some((line) => line.id === product.id) ? current.map((line) => line.id === product.id ? { ...line, quantity: line.quantity + 1 } : line) : [...current, { ...product, quantity: 1 }]); }
   function changeQty(id: number, step: number): void { play('tap'); setCart((current) => current.flatMap((line) => line.id !== id ? [line] : line.quantity + step > 0 ? [{ ...line, quantity: line.quantity + step }] : [])); }
@@ -83,7 +82,17 @@ export default function Home(): React.ReactElement {
   if (!ready) return <main className="grid min-h-screen place-items-center bg-[#f6faff]"><span className="sensory-label animate-pulse">MEMUAT NEFO...</span></main>;
   if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return <main className="grid min-h-screen place-items-center p-6 text-center">Konfigurasi Supabase belum tersedia.</main>;
   if (!session) return <Login email={email} password={password} error={error} setEmail={setEmail} setPassword={setPassword} login={login} />;
-  const nav = [{ id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { id: 'pos', label: 'POS', icon: ShoppingBag }, { id: 'history', label: 'Riwayat', icon: ReceiptText }, { id: 'stock', label: 'Stok', icon: Package }, { id: 'menu', label: 'Menu & COGS', icon: UtensilsCrossed }, { id: 'reports', label: 'Laporan', icon: BarChart3 }, { id: 'expenses', label: 'Pengeluaran', icon: Wallet }] as const;
+  const mainNav = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'pos', label: 'POS', icon: ShoppingBag },
+    { id: 'menu', label: 'Menu', icon: UtensilsCrossed },
+    { id: 'expenses', label: 'Pengeluaran', icon: Wallet },
+    { id: 'reports', label: 'Laporan', icon: BarChart3 },
+  ] as const;
+  const extraNav = [
+    { id: 'stock', label: 'Stok', icon: Package },
+    { id: 'history', label: 'Riwayat', icon: ReceiptText },
+  ] as const;
   const avatarUrl = supabase && profile?.avatar_path ? `${supabase.storage.from('profilepicture').getPublicUrl(profile.avatar_path).data.publicUrl}?v=${encodeURIComponent(profile.avatar_path)}` : null;
   const initials = (profile?.full_name ?? session.user.email ?? '?').slice(0, 2).toUpperCase();
   const bellButton = (
@@ -91,55 +100,82 @@ export default function Home(): React.ReactElement {
   );
   const profileActions = (
     <div className="flex items-center gap-2">
+      <button onClick={() => { play('tap'); setDark((d) => !d); }} className="sensory-button-outline" title={dark ? 'Mode terang' : 'Mode gelap'}>{dark ? <Sun className="size-4" /> : <Moon className="size-4" />}</button>
       {bellButton}
       <button onClick={() => navigate('profile')} className="sensory-button-outline lg:hidden"><UserRound className="size-4" /><span className="hidden max-w-28 truncate sm:inline">{profile?.full_name ?? session.user.email}</span></button>
       <button onClick={() => void supabase?.auth.signOut()} className="sensory-button-outline lg:hidden">KELUAR</button>
     </div>
   );
-  const sidebarNav = (
-    <nav className="flex-1 space-y-1 p-3">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" />{label}</button>)}</nav>
+  const sidebarNav = sidebarCollapsed ? (
+    <nav className="flex-1 space-y-1 p-3">
+      {mainNav.map(({ id, label, icon: Icon }) => <button key={id} title={label} onClick={() => navigate(id)} className={`flex w-full items-center justify-center px-3 py-2.5 ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" /></button>)}
+      <div className="border-t border-[#e5f1fa] pt-1">
+        {extraNav.map(({ id, label, icon: Icon }) => <button key={id} title={label} onClick={() => navigate(id)} className={`flex w-full items-center justify-center px-3 py-2.5 ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" /></button>)}
+      </div>
+    </nav>
+  ) : (
+    <nav className="flex-1 space-y-1 p-3">
+      {mainNav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" />{label}</button>)}
+      <div className="pt-1">
+        <button onClick={() => setMoreOpen((o) => !o)} className="flex w-full items-center justify-between px-3 py-2.5 text-sm font-bold text-slate-500 hover:bg-[#f1f8fe]"><span>Lainnya</span><ChevronDown className={`size-4 transition-transform ${moreOpen ? 'rotate-180' : ''}`} /></button>
+        {moreOpen && <div className="space-y-1">{extraNav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex w-full items-center gap-3 px-3 py-2.5 text-sm font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-500 hover:bg-[#f1f8fe]'}`}><Icon className="size-4" />{label}</button>)}</div>}
+      </div>
+    </nav>
   );
   return (
     <main className="min-h-screen bg-[#f6faff] pb-14 text-slate-900">
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-[#cfe4f5] bg-white lg:flex">
-        <div className="border-b border-[#cfe4f5] px-5 py-4">
-          <b className="block text-2xl leading-none tracking-tighter text-[#1784cb]">NEFO</b>
-          <span className="font-mono text-[9px] tracking-[.22em]">F&B OPERATIONS</span>
-        </div>
+      <aside className={`fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-[#cfe4f5] bg-white transition-all duration-200 lg:flex ${sidebarCollapsed ? 'w-16' : 'w-60'}`}>
+        {sidebarCollapsed ? (
+          <div className="flex justify-center border-b border-[#cfe4f5] px-3 py-4">
+            <button onClick={() => setSidebarCollapsed(false)} title="Perluas sidebar"><PanelLeftOpen className="size-4 text-slate-400 hover:text-[#1784cb]" /></button>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between border-b border-[#cfe4f5] px-5 py-4">
+            <button onClick={() => navigate('dashboard')} className="text-left"><b className="block text-2xl leading-none tracking-tighter text-[#1784cb]">NEFO</b><span className="font-mono text-[9px] tracking-[.22em]">F&B OPERATIONS</span></button>
+            <button onClick={() => setSidebarCollapsed(true)} title="Kecilkan sidebar"><PanelLeftClose className="size-4 text-slate-400 hover:text-[#1784cb]" /></button>
+          </div>
+        )}
         {sidebarNav}
-        <div className="border-t border-[#cfe4f5] p-3">
-          <div className="flex items-center gap-3 rounded-none bg-[#f1f8fe] p-3">
-            <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-[#1784cb] font-black text-white">{avatarUrl ? <img className="size-full object-cover" src={avatarUrl} alt="" /> : initials}</span>
-            <div className="min-w-0 flex-1">
-              <b className="block truncate text-sm">{profile?.full_name ?? session.user.email}</b>
-              <p className="font-mono text-[9px] uppercase tracking-widest text-[#1784cb]">{(profile?.role ?? '-')}</p>
+        {sidebarCollapsed ? (
+          <div className="flex flex-col items-center gap-2 border-t border-[#cfe4f5] p-3">
+            <button onClick={() => navigate('profile')} title="Profil"><span className="grid size-9 place-items-center overflow-hidden rounded-full bg-[#1784cb] font-black text-white">{avatarUrl ? <img className="size-full object-cover" src={avatarUrl} alt="" /> : initials}</span></button>
+            <button onClick={() => void supabase?.auth.signOut()} title="Keluar" className="text-slate-400 hover:text-red-600"><LogOut className="size-4" /></button>
+          </div>
+        ) : (
+          <div className="border-t border-[#cfe4f5] p-3">
+            <div className="flex items-center gap-3 rounded-none bg-[#f1f8fe] p-3">
+              <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-[#1784cb] font-black text-white">{avatarUrl ? <img className="size-full object-cover" src={avatarUrl} alt="" /> : initials}</span>
+              <div className="min-w-0 flex-1">
+                <b className="block truncate text-sm">{profile?.full_name ?? session.user.email}</b>
+                <p className="font-mono text-[9px] uppercase tracking-widest text-[#1784cb]">{(profile?.role ?? '-')}</p>
+              </div>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button onClick={() => navigate('profile')} className="sensory-button-outline"><Settings2 className="size-3.5" />PROFIL</button>
+              <button onClick={() => void supabase?.auth.signOut()} className="sensory-button-outline text-red-600 hover:border-red-500"><LogOut className="size-3.5" />KELUAR</button>
             </div>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <button onClick={() => navigate('profile')} className="sensory-button-outline"><Settings2 className="size-3.5" />PROFIL</button>
-            <button onClick={() => void supabase?.auth.signOut()} className="sensory-button-outline text-red-600 hover:border-red-500"><LogOut className="size-3.5" />KELUAR</button>
-          </div>
-        </div>
+        )}
       </aside>
-      <div className="lg:pl-60">
+      <div className={`transition-all duration-200 ${sidebarCollapsed ? 'lg:pl-16' : 'lg:pl-60'}`}>
         <header className="sticky top-0 z-20 border-b border-[#cfe4f5] bg-white/95 backdrop-blur relative">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <button onClick={() => navigate('dashboard')} className="lg:hidden">
               <b className="block text-2xl leading-none tracking-tighter text-[#1784cb]">NEFO</b>
               <span className="font-mono text-[9px] tracking-[.22em]">F&B OPERATIONS</span>
             </button>
-            <nav className="hidden gap-1 md:flex lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'sensory-button' : 'sensory-button-outline'}><Icon className="size-3.5" />{label}</button>)}</nav>
+            <nav className="hidden gap-1 md:flex lg:hidden">{[...mainNav, ...extraNav].map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={view === id ? 'sensory-button' : 'sensory-button-outline'}><Icon className="size-3.5" />{label}</button>)}</nav>
             <div className="flex gap-2">{profileActions}</div>
           </div>
           {notifOpen && <NotificationDropdown notifications={notifications} markRead={markRead} close={() => setNotifOpen(false)} />}
         </header>
         <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-          {view === 'dashboard' && <DashboardView revenue={revenue} cogs={cogsPaid} profit={profit} orders={orders} ingredients={ingredients} products={products} isOwner={profile?.role === 'owner'} />}
+          {view === 'dashboard' && <DashboardView orders={orders} expenses={expenses} products={products} isOwner={profile?.role === 'owner'} />}
           {view === 'pos' && <PosView categories={categories} products={visible} selected={selectedCategory} setSelected={setSelectedCategory} search={search} setSearch={setSearch} add={add} />}
           {view === 'history' && <HistoryView orders={orders} waitingOrders={waitingOrders} orderItems={orderItems} payments={payments} onDelete={deleteOrder} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} saving={saving} />}
           {view === 'stock' && <InventoryManager />}
           {view === 'menu' && <MenuCogsManager />}
-          {view === 'reports' && <ReportsView orders={orders} orderItems={orderItems} purchases={purchases} ingredients={ingredients} expenses={expenses} target={target} setTarget={setTarget} saveTarget={saveTarget} isOwner={profile?.role === 'owner'} />}
+          {view === 'reports' && <ReportsView orders={orders} orderItems={orderItems} purchases={purchases} expenses={expenses} target={target} setTarget={setTarget} saveTarget={saveTarget} isOwner={profile?.role === 'owner'} />}
           {view === 'expenses' && <ExpensesView expenses={expenses} onRefresh={() => { void refresh(); }} />}
           {view === 'profile' && <ProfileView session={session} profile={profile} onSaved={() => void refresh()} />}
         </div>
@@ -153,7 +189,7 @@ export default function Home(): React.ReactElement {
           {cartOpen && <div className="fixed inset-0 z-30 bg-slate-950/25 lg:hidden"><div className="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-auto bg-white p-5"><Cart cart={cart} total={total} method={method} setMethod={setMethod} cash={cash} setCash={setCash} cashValue={cashValue} saving={saving} changeQty={changeQty} checkout={checkout} saveWaitingOrder={saveWaitingOrder} waitingOrders={waitingOrders} orderItems={orderItems} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} play={play} clear={() => setCart([])} close={() => setCartOpen(false)} /></div></div>}
         </>
       )}
-      <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-[#cfe4f5] bg-white lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex flex-1 flex-col items-center gap-1 py-2 text-[9px] font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-400'}`}><Icon className="size-4" />{label}</button>)}</nav>
+      <nav className="fixed inset-x-0 bottom-0 z-20 flex border-t border-[#cfe4f5] bg-white lg:hidden">{[...mainNav, ...extraNav].map(({ id, label, icon: Icon }) => <button key={id} onClick={() => navigate(id)} className={`flex flex-1 flex-col items-center gap-1 py-2 text-[9px] font-bold ${view === id ? 'bg-[#1784cb] text-white' : 'text-slate-400'}`}><Icon className="size-4" />{label}</button>)}</nav>
       <ToastHost toasts={toasts} onClose={(id) => setToasts((list) => list.filter((t) => t.id !== id))} />
       {error && <p className="fixed right-4 bottom-20 z-40 max-w-sm border-l-4 border-red-500 bg-white p-3 text-sm text-red-600 shadow">{error}</p>}
     </main>
@@ -187,7 +223,7 @@ function Login(props: { email: string; password: string; error: string | null; s
         <section className="bg-[#1784cb] p-10 text-white">
           <p className="font-mono text-xs tracking-[.2em]">NEFO F&B / SECURE POS</p>
           <h1 className="mt-12 text-5xl font-black leading-none">Feel the<br /><span className="text-blue-200">difference.</span></h1>
-          <p className="mt-6 max-w-sm text-sm leading-6 text-blue-100">Satu workspace aman untuk transaksi, stok, COGS, dan laporan outlet.</p>
+          <p className="mt-6 max-w-sm text-sm leading-6 text-blue-100">Satu workspace aman untuk transaksi, stok, dan laporan outlet.</p>
         </section>
         <section className="p-10">
           <p className="sensory-label text-[#1784cb]">AKSES KARYAWAN</p>
@@ -327,24 +363,46 @@ function HistoryView({ orders, waitingOrders, orderItems, payments, onDelete, on
   );
 }
 
-function DashboardView({ revenue, cogs, profit, orders, ingredients, products, isOwner }: { revenue: number; cogs: number; profit: number; orders: Order[]; ingredients: Ingredient[]; products: Product[]; isOwner: boolean }): React.ReactElement {
-  const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
+function DashboardView({ orders, expenses, products, isOwner }: { orders: Order[]; expenses: Expense[]; products: Product[]; isOwner: boolean }): React.ReactElement {
   const fmt = (v: number) => (isOwner ? money(v) : '••••••');
+  const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const isoMonth = (d: Date) => isoDate(d).slice(0, 7);
+  const dayKey = (iso: string) => isoDate(new Date(iso));
+  const monthKey = (iso: string) => isoMonth(new Date(iso));
+  const [period, setPeriod] = useState<'all' | 'daily' | 'monthly'>('monthly');
+  const [selectedDay, setSelectedDay] = useState(() => isoDate(new Date()));
+  const [selectedMonth, setSelectedMonth] = useState(() => isoMonth(new Date()));
+  // Order timestamps are full date-times; expense dates are YYYY-MM-DD.
+  const inPeriod = (iso: string): boolean => { if (period === 'daily') return dayKey(iso) === selectedDay; if (period === 'monthly') return monthKey(iso) === selectedMonth; return true; };
+  const inDatePeriod = (date: string): boolean => { if (period === 'daily') return date === selectedDay; if (period === 'monthly') return date.slice(0, 7) === selectedMonth; return true; };
+  const periodOrders = orders.filter((o) => inPeriod(o.created_at));
+  const periodExpenses = expenses.filter((e) => inDatePeriod(e.date)).reduce((n, e) => n + Number(e.amount), 0);
+  const omzet = periodOrders.reduce((n, o) => n + Number(o.total), 0);
+  const labaBersih = omzet - periodExpenses;
   return (
     <section>
       <p className="sensory-label text-[#1784cb]">OUTLET UTAMA / DASHBOARD</p>
       <h1 className="mt-2 text-3xl font-black">RINGKASAN BISNIS</h1>
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric label="PENDAPATAN TERCATAT" value={fmt(revenue)} />
-        <Metric label="HPP / COGS" value={fmt(cogs)} />
-        <Metric label="LABA KOTOR" value={fmt(profit)} accent />
-        <Metric label="TRANSAKSI" value={String(orders.length)} />
-      </div>
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <div className="sensory-surface p-5">
-          <p className="sensory-label">STOK MENIPIS</p>
-          <div className="mt-3">{low.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex justify-between border-b border-[#eff6fb] py-3 text-sm last:border-0"><span className="font-bold">{x.name}</span><span className="font-mono text-[#1784cb]">{x.current_stock} {x.unit}</span></div>)}</div>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="flex border border-[#cfe4f5]">
+          {(['all', 'daily', 'monthly'] as const).map((p) => (
+            <button key={p} className={period === p ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => setPeriod(p)}>{p === 'all' ? 'Semua' : p === 'daily' ? 'Harian' : 'Bulanan'}</button>
+          ))}
         </div>
+        {period === 'daily' && (
+          <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>TANGGAL</span><input max={isoDate(new Date())} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} /></label>
+        )}
+        {period === 'monthly' && (
+          <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>BULAN</span><input max={isoMonth(new Date())} className="bg-transparent text-[11px] text-slate-900 outline-none" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /></label>
+        )}
+      </div>
+      <div className="mt-7 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Metric label="PENDAPATAN / OMZET" value={fmt(omzet)} />
+        <Metric label="KAS KELUAR" value={fmt(periodExpenses)} />
+        <Metric label="LABA BERSIH" value={fmt(labaBersih)} accent />
+        <Metric label="TRANSAKSI TOTAL" value={String(periodOrders.length)} />
+      </div>
+      <div className="mt-6">
         <div className="sensory-surface p-5">
           <p className="sensory-label">MENU TERDAFTAR</p>
           <b className="mt-3 block text-3xl text-[#1784cb]">{products.length}</b>
@@ -356,62 +414,60 @@ function DashboardView({ revenue, cogs, profit, orders, ingredients, products, i
   );
 }
 
-function ReportsView({ orders, orderItems, purchases, ingredients, expenses, target, setTarget, saveTarget, isOwner }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; ingredients: Ingredient[]; expenses: Expense[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void>; isOwner: boolean }): React.ReactElement {
+function ReportsView({ orders, orderItems, purchases, expenses, target, setTarget, saveTarget, isOwner }: { orders: Order[]; orderItems: OrderItem[]; purchases: Purchase[]; expenses: Expense[]; target: number; setTarget: (v: number) => void; saveTarget: (v: number) => Promise<void>; isOwner: boolean }): React.ReactElement {
   const DAY_PAGE_SIZE = 8;
   const [dayPage, setDayPage] = useState(1);
   const [now, setNow] = useState(() => new Date());
   const fmt = (v: number) => (isOwner ? money(v) : '••••••');
-  const fmtPct = (v: number) => (isOwner ? `${v}%` : '•••%');
   const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const isoMonth = (d: Date) => isoDate(d).slice(0, 7);
   const [selectedDay, setSelectedDay] = useState(() => isoDate(new Date()));
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 1000); return () => window.clearInterval(timer); }, []);
-  const low = ingredients.filter((x) => Number(x.current_stock) <= Number(x.minimum_stock));
   const dayKey = (iso: string) => isoDate(new Date(iso));
   const today = isoDate(now);
   useEffect(() => { setSelectedDay(today); }, [today]);
-  const daily = new Map<string, { count: number; sales: number; cogs: number }>();
-  for (const o of orders) { const k = dayKey(o.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); daily.set(k, d); }
-  for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = dayKey(it.orders.created_at); const d = daily.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); daily.set(k, d); }
-  const rows = [...daily.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ day: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
+  const daily = new Map<string, { count: number; sales: number }>();
+  for (const o of orders) { const k = dayKey(o.created_at); const d = daily.get(k) ?? { count: 0, sales: 0 }; d.count += 1; d.sales += Number(o.total); daily.set(k, d); }
+  const expensesByDay = new Map<string, number>(); for (const e of expenses) expensesByDay.set(e.date, (expensesByDay.get(e.date) ?? 0) + Number(e.amount));
+  const rows = [...daily.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ day: k, count: v.count, sales: v.sales, expenses: expensesByDay.get(k) ?? 0, laba: v.sales - (expensesByDay.get(k) ?? 0) }));
   const todayRow = rows.find((r) => r.day === today); const todaySales = todayRow?.sales ?? 0; const goalPct = target > 0 ? Math.min(100, Math.round((todaySales / target) * 100)) : 0;
-  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedCogs = selectedRow?.cogs ?? 0; const selectedProfit = selectedSales - selectedCogs; const selectedMargin = selectedSales > 0 ? Math.round((selectedProfit / selectedSales) * 100) : 0; const selectedExpenseItems = expenses.filter((expense) => expense.date === selectedDay); const selectedExpense = selectedExpenseItems.reduce((sum, expense) => sum + Number(expense.amount), 0); const simpleProfit = selectedSales - selectedExpense;
+  const selectedRow = rows.find((r) => r.day === selectedDay); const selectedSales = selectedRow?.sales ?? 0; const selectedExpense = expenses.filter((expense) => expense.date === selectedDay).reduce((sum, expense) => sum + Number(expense.amount), 0); const selectedLaba = selectedSales - selectedExpense;
   const itemsByOrder = useMemo(() => { const map = new Map<number, OrderItem[]>(); for (const it of orderItems) { if (it.orders?.status !== 'paid') continue; const list = map.get(it.order_id) ?? []; list.push(it); map.set(it.order_id, list); } return map; }, [orderItems]);
   const selectedOrders = useMemo(() => orders.filter((o) => dayKey(o.created_at) === selectedDay).sort((a, b) => a.created_at.localeCompare(b.created_at)), [orders, selectedDay]);
   const dayRows = rows.filter((r) => r.day === selectedDay); const dayPageCount = Math.max(1, Math.ceil(dayRows.length / DAY_PAGE_SIZE)); const dayPageSafe = Math.min(dayPage, dayPageCount); const dayPageRows = dayRows.slice((dayPageSafe - 1) * DAY_PAGE_SIZE, dayPageSafe * DAY_PAGE_SIZE);
   const days = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return isoDate(d); }); const maxSales = Math.max(1, ...days.map((d) => daily.get(d)?.sales ?? 0));
   const [period, setPeriod] = useState<'daily' | 'monthly'>('daily');
   const monthKey = (iso: string) => isoMonth(new Date(iso));
-  const monthly = new Map<string, { count: number; sales: number; cogs: number }>();
-  for (const o of orders) { const k = monthKey(o.created_at); const d = monthly.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.count += 1; d.sales += Number(o.total); monthly.set(k, d); }
-  for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; const k = monthKey(it.orders.created_at); const d = monthly.get(k) ?? { count: 0, sales: 0, cogs: 0 }; d.cogs += Number(it.cogs_at_sale); monthly.set(k, d); }
-  const monthRows = [...monthly.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => ({ month: k, ...v, profit: v.sales - v.cogs, margin: v.sales > 0 ? Math.round(((v.sales - v.cogs) / v.sales) * 100) : 0 }));
+  const monthly = new Map<string, { count: number; sales: number }>();
+  for (const o of orders) { const k = monthKey(o.created_at); const d = monthly.get(k) ?? { count: 0, sales: 0 }; d.count += 1; d.sales += Number(o.total); monthly.set(k, d); }
+  const expensesByMonth = new Map<string, number>(); for (const e of expenses) { const m = e.date.slice(0, 7); expensesByMonth.set(m, (expensesByMonth.get(m) ?? 0) + Number(e.amount)); }
+  const monthRows = [...monthly.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([k, v]) => { const expenses = expensesByMonth.get(k) ?? 0; return { month: k, count: v.count, sales: v.sales, expenses, laba: v.sales - expenses }; });
   const currentMonth = isoMonth(now);
   const [selectedMonth, setSelectedMonth] = useState(() => isoMonth(new Date()));
   useEffect(() => { setSelectedMonth(currentMonth); }, [currentMonth]);
   const [expandedDays, setExpandedDays] = useState<ReadonlySet<string>>(new Set());
   const toggleDay = (day: string): void => setExpandedDays((prev) => { const next = new Set(prev); if (next.has(day)) next.delete(day); else next.add(day); return next; });
   useEffect(() => { if (dayPage > dayPageCount) setDayPage(dayPageCount); }, [dayPage, dayPageCount]);
-  const monthSalesTotal = monthRows.reduce((n, r) => n + r.sales, 0); const monthCogsTotal = monthRows.reduce((n, r) => n + r.cogs, 0); const monthProfitTotal = monthSalesTotal - monthCogsTotal;
+  const monthSalesTotal = monthRows.reduce((n, r) => n + r.sales, 0); const monthExpensesTotal = monthRows.reduce((n, r) => n + r.expenses, 0); const monthLabaTotal = monthSalesTotal - monthExpensesTotal; const allSalesTotal = rows.reduce((n, r) => n + r.sales, 0); const allExpensesTotal = expenses.reduce((n, e) => n + Number(e.amount), 0); const allLabaTotal = allSalesTotal - allExpensesTotal;
   // Per-day breakdown of the SELECTED month (every calendar day) plus the
   // items sold each day — feeds the "Laporan per hari" table, the item
   // detail list, and the monthly CSV/PDF export.
   const daysInSelectedMonth = new Date(Number(selectedMonth.slice(0, 4)), Number(selectedMonth.slice(5, 7)), 0).getDate();
   const monthDaily = (() => {
-    const byDay = new Map<string, { count: number; sales: number; cogs: number; items: Map<string, { qty: number; revenue: number }> }>();
-    for (const o of orders) { if (monthKey(o.created_at) !== selectedMonth) continue; const k = dayKey(o.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, cogs: 0, items: new Map() }; d.count += 1; d.sales += Number(o.total); byDay.set(k, d); }
-    for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; if (monthKey(it.orders.created_at) !== selectedMonth) continue; const k = dayKey(it.orders.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, cogs: 0, items: new Map() }; d.cogs += Number(it.cogs_at_sale); const item = d.items.get(it.product_name) ?? { qty: 0, revenue: 0 }; item.qty += it.quantity; item.revenue += Number(it.unit_price) * it.quantity; d.items.set(it.product_name, item); byDay.set(k, d); }
-    const rows: Array<{ day: string; count: number; itemQty: number; sales: number; cogs: number; profit: number; margin: number; items: Array<{ name: string; qty: number; revenue: number }> }> = [];
+    const byDay = new Map<string, { count: number; sales: number; items: Map<string, { qty: number; revenue: number }> }>();
+    for (const o of orders) { if (monthKey(o.created_at) !== selectedMonth) continue; const k = dayKey(o.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, items: new Map() }; d.count += 1; d.sales += Number(o.total); byDay.set(k, d); }
+    for (const it of orderItems) { if (it.orders?.status !== 'paid' || !it.orders.created_at) continue; if (monthKey(it.orders.created_at) !== selectedMonth) continue; const k = dayKey(it.orders.created_at); const d = byDay.get(k) ?? { count: 0, sales: 0, items: new Map() }; const item = d.items.get(it.product_name) ?? { qty: 0, revenue: 0 }; item.qty += it.quantity; item.revenue += Number(it.unit_price) * it.quantity; d.items.set(it.product_name, item); byDay.set(k, d); }
+    const rows: Array<{ day: string; count: number; itemQty: number; sales: number; expenses: number; laba: number; items: Array<{ name: string; qty: number; revenue: number }> }> = [];
     for (let day = 1; day <= daysInSelectedMonth; day++) {
       const key = `${selectedMonth}-${String(day).padStart(2, '0')}`;
       const d = byDay.get(key);
       const items = d ? [...d.items.entries()].sort((a, b) => b[1].revenue - a[1].revenue).map(([name, v]) => ({ name, qty: v.qty, revenue: v.revenue })) : [];
-      const sales = d?.sales ?? 0; const cogs = d?.cogs ?? 0;
-      rows.push({ day: key, count: d?.count ?? 0, itemQty: items.reduce((n, i) => n + i.qty, 0), sales, cogs, profit: sales - cogs, margin: sales > 0 ? Math.round(((sales - cogs) / sales) * 100) : 0, items });
+      const sales = d?.sales ?? 0; const expenses = expensesByDay.get(key) ?? 0;
+      rows.push({ day: key, count: d?.count ?? 0, itemQty: items.reduce((n, i) => n + i.qty, 0), sales, expenses, laba: sales - expenses, items });
     }
     return rows;
   })();
-  const selectedMonthSales = monthDaily.reduce((n, r) => n + r.sales, 0); const selectedMonthCogs = monthDaily.reduce((n, r) => n + r.cogs, 0); const selectedMonthProfit = selectedMonthSales - selectedMonthCogs; const selectedMonthMargin = selectedMonthSales > 0 ? Math.round((selectedMonthProfit / selectedMonthSales) * 100) : 0;
+  const selectedMonthSales = monthDaily.reduce((n, r) => n + r.sales, 0); const selectedMonthExpenses = monthDaily.reduce((n, r) => n + r.expenses, 0); const selectedMonthLaba = selectedMonthSales - selectedMonthExpenses; const selectedMonthTransactions = monthDaily.reduce((n, r) => n + r.count, 0);
   const monthLabel = new Date(`${selectedMonth}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase();
   const monthDaysWithItems = monthDaily.filter((r) => r.items.length > 0);
   return (
@@ -422,7 +478,7 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
           <div className="flex border border-[#cfe4f5]"><button className={period === 'daily' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => { setPeriod('daily'); setDayPage(1); }}>Harian</button><button className={period === 'monthly' ? 'sensory-button rounded-none' : 'sensory-button-outline rounded-none'} onClick={() => { setPeriod('monthly'); setDayPage(1); }}>Bulanan</button></div>
           <label className="flex items-center gap-1 border border-[#cfe4f5] bg-white px-2 py-1 font-mono text-[10px] text-slate-500"><span>{period === 'monthly' ? 'BULAN' : 'TANGGAL'}</span>{period === 'monthly' ? <input max={currentMonth} className="bg-transparent text-[11px] text-slate-900 outline-none" type="month" value={selectedMonth} onChange={(event) => setSelectedMonth(event.target.value)} /> : <input max={today} className="bg-transparent text-[11px] text-slate-900 outline-none" type="date" value={selectedDay} onChange={(event) => setSelectedDay(event.target.value)} />}</label>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => { const csv = period === 'monthly' ? ['BULAN,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...monthRows.map((r) => `${r.month},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`), '', `LAPORAN PER HARI (${selectedMonth})`, 'TANGGAL,TRANSAKSI,ITEM TERJUAL,PENJUALAN,COGS,PROFIT,MARGIN', ...monthDaily.map((r) => `${r.day},${r.count},${r.itemQty},${r.sales},${r.cogs},${r.profit},${r.margin}%`), '', `DETAIL ITEM TERJUAL (${selectedMonth})`, 'TANGGAL,ITEM,QTY,TOTAL', ...monthDaily.flatMap((r) => r.items.map((i) => `${r.day},"${i.name.replace(/"/g, '""')}",${i.qty},${i.revenue}`))].join('\n') : ['TANGGAL,TRANSAKSI,PENJUALAN,COGS,PROFIT,MARGIN', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.cogs},${r.profit},${r.margin}%`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
+            <button onClick={() => { const csv = period === 'monthly' ? ['BULAN,TRANSAKSI,PENJUALAN,PENGELUARAN,LABA BERSIH', ...monthRows.map((r) => `${r.month},${r.count},${r.sales},${r.expenses},${r.laba}`), '', `LAPORAN PER HARI (${selectedMonth})`, 'TANGGAL,TRANSAKSI,ITEM TERJUAL,PENJUALAN,PENGELUARAN,LABA BERSIH', ...monthDaily.map((r) => `${r.day},${r.count},${r.itemQty},${r.sales},${r.expenses},${r.laba}`), '', `DETAIL ITEM TERJUAL (${selectedMonth})`, 'TANGGAL,ITEM,QTY,TOTAL', ...monthDaily.flatMap((r) => r.items.map((i) => `${r.day},"${i.name.replace(/"/g, '""')}",${i.qty},${i.revenue}`))].join('\n') : ['TANGGAL,TRANSAKSI,PENJUALAN,PENGELUARAN,LABA BERSIH', ...rows.map((r) => `${r.day},${r.count},${r.sales},${r.expenses},${r.laba}`)].join('\n'); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `nefo-report-${today}.csv`; a.click(); }} className="sensory-button-outline"><Download className="size-3.5" /> CSV</button>
             <button onClick={() => window.print()} className="sensory-button-outline"><FileSpreadsheet className="size-3.5" /> PDF</button>
           </div>
         </div>
@@ -433,24 +489,24 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
         <div className="mt-4"><div className="mb-1 flex justify-between font-mono text-[10px]"><span>{fmt(todaySales)} / {fmt(target)}</span><span>{goalPct}%</span></div><div className="h-3 overflow-hidden bg-zinc-100"><div className="h-full bg-[#1784cb] transition-all" style={{ width: `${goalPct}%` }} /></div></div>
       </article>
       <div className="print-hide mt-6 grid gap-px border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-2 lg:grid-cols-4">
-        <ReportMetric label={period === 'monthly' ? 'PENJUALAN BULAN DIPILIH' : 'PENJUALAN HARI INI'} value={fmt(period === 'monthly' ? selectedMonthSales : selectedSales)} />
-        <ReportMetric label={period === 'monthly' ? 'PROFIT (BULAN)' : 'PROFIT (TABEL)'} value={fmt(period === 'monthly' ? selectedMonthProfit : selectedProfit)} />
-        <ReportMetric label={period === 'monthly' ? 'COGS (BULAN)' : 'COGS (TABEL)'} value={fmt(period === 'monthly' ? selectedMonthCogs : selectedCogs)} />
-        <ReportMetric label="MARGIN" value={fmtPct(period === 'monthly' ? selectedMonthMargin : selectedMargin)} />
+        <ReportMetric label={period === 'monthly' ? 'PENDAPATAN BULAN' : 'PENDAPATAN HARI INI'} value={fmt(period === 'monthly' ? selectedMonthSales : selectedSales)} />
+        <ReportMetric label={period === 'monthly' ? 'PENGELUARAN BULAN' : 'PENGELUARAN HARI INI'} value={fmt(period === 'monthly' ? selectedMonthExpenses : selectedExpense)} />
+        <ReportMetric label={period === 'monthly' ? 'LABA BERSIH BULAN' : 'LABA BERSIH HARI INI'} value={fmt(period === 'monthly' ? selectedMonthLaba : selectedLaba)} />
+        <ReportMetric label="TRANSAKSI" value={String(period === 'monthly' ? selectedMonthTransactions : (selectedRow?.count ?? 0))} />
       </div>
       {period === 'monthly' ? (
         <Fragment>
         <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
           <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN BULANAN</h2></div>
           <table className="w-full min-w-[640px] text-left text-xs">
-            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">BULAN</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
-            <tbody>{monthRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : monthRows.map((r) => <tr key={r.month} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(`${r.month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">BULAN</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">PENGELUARAN</th><th className="p-3">LABA BERSIH</th></tr></thead>
+            <tbody>{monthRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={5}>Belum ada transaksi tercatat.</td></tr> : monthRows.map((r) => <tr key={r.month} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(`${r.month}-01T00:00:00`).toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3 text-red-600">{money(r.expenses)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.laba)}</td></tr>)}</tbody>
           </table>
         </article>
         <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
           <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN PER HARI · {monthLabel}</h2><p className="mt-1 font-mono text-[10px] text-slate-400">Klik baris tanggal untuk melihat detail item terjual.</p></div>
           <table className="w-full min-w-[760px] text-left text-xs">
-            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">ITEM TERJUAL</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">ITEM TERJUAL</th><th className="p-3">PENJUALAN</th><th className="p-3">PENGELUARAN</th><th className="p-3">LABA BERSIH</th></tr></thead>
             <tbody>{monthDaily.map((r) => (
               <Fragment key={r.day}>
                 <tr onClick={() => toggleDay(r.day)} className={`cursor-pointer border-t border-[#cfe4f5] transition-colors hover:bg-[#f2f8fd] ${expandedDays.has(r.day) ? 'bg-[#eef7fd]' : ''}`}>
@@ -458,13 +514,12 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
                   <td className="p-3">{r.count}</td>
                   <td className="p-3">{r.itemQty}</td>
                   <td className="p-3 font-bold">{money(r.sales)}</td>
-                  <td className="p-3">{money(r.cogs)}</td>
-                  <td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td>
-                  <td className="p-3 font-mono">{r.margin}%</td>
+                  <td className="p-3 text-red-600">{money(r.expenses)}</td>
+                  <td className="p-3 font-bold text-[#1784cb]">{money(r.laba)}</td>
                 </tr>
                 {expandedDays.has(r.day) && r.items.length > 0 && (
                   <tr className="border-t border-[#eef5fc] bg-[#f8fbff]">
-                    <td colSpan={7} className="p-3 pl-9">
+                    <td colSpan={6} className="p-3 pl-9">
                       <div className="space-y-1">{r.items.map((i) => (
                         <div key={i.name} className="flex items-center justify-between gap-3 text-xs">
                           <span className="text-slate-600">{i.qty} × {i.name}</span>
@@ -476,7 +531,7 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
                 )}
               </Fragment>
             ))}</tbody>
-            <tfoot><tr className="border-t-2 border-[#1784cb] bg-[#f2f8fd]"><td className="p-3 font-bold">TOTAL BULAN</td><td className="p-3 font-bold">{monthDaily.reduce((n, r) => n + r.count, 0)}</td><td className="p-3 font-bold">{monthDaily.reduce((n, r) => n + r.itemQty, 0)}</td><td className="p-3 font-bold">{money(selectedMonthSales)}</td><td className="p-3 font-bold">{money(selectedMonthCogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(selectedMonthProfit)}</td><td className="p-3 font-mono font-bold">{selectedMonthMargin}%</td></tr></tfoot>
+            <tfoot><tr className="border-t-2 border-[#1784cb] bg-[#f2f8fd]"><td className="p-3 font-bold">TOTAL BULAN</td><td className="p-3 font-bold">{selectedMonthTransactions}</td><td className="p-3 font-bold">{monthDaily.reduce((n, r) => n + r.itemQty, 0)}</td><td className="p-3 font-bold">{money(selectedMonthSales)}</td><td className="p-3 font-bold">{money(selectedMonthExpenses)}</td><td className="p-3 font-bold text-[#1784cb]">{money(selectedMonthLaba)}</td></tr></tfoot>
           </table>
         </article>
         <article className="print-only mt-6 border border-[#cfe4f5] bg-white">
@@ -496,35 +551,25 @@ function ReportsView({ orders, orderItems, purchases, ingredients, expenses, tar
         <article className="mt-6 overflow-x-auto border border-[#cfe4f5] bg-white">
           <div className="border-b border-[#cfe4f5] p-4"><h2 className="font-bold">LAPORAN KEUANGAN HARIAN</h2></div>
           <table className="w-full min-w-[640px] text-left text-xs">
-            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">COGS</th><th className="p-3">PROFIT</th><th className="p-3">MARGIN</th></tr></thead>
-            <tbody>{dayRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={6}>Belum ada transaksi tercatat.</td></tr> : dayPageRows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3">{money(r.cogs)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.profit)}</td><td className="p-3 font-mono">{r.margin}%</td></tr>)}</tbody>
+            <thead className="bg-[#1784cb] font-mono text-[10px] tracking-widest text-white"><tr><th className="p-3">TANGGAL</th><th className="p-3">TRANSAKSI</th><th className="p-3">PENJUALAN</th><th className="p-3">PENGELUARAN</th><th className="p-3">LABA BERSIH</th></tr></thead>
+            <tbody>{dayRows.length === 0 ? <tr><td className="p-8 text-center text-slate-400" colSpan={5}>Belum ada transaksi tercatat.</td></tr> : dayPageRows.map((r) => <tr key={r.day} className="border-t border-[#cfe4f5]"><td className="p-3 font-mono">{new Date(r.day).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td className="p-3">{r.count}</td><td className="p-3 font-bold">{money(r.sales)}</td><td className="p-3 text-red-600">{money(r.expenses)}</td><td className="p-3 font-bold text-[#1784cb]">{money(r.laba)}</td></tr>)}</tbody>
           </table>
           {dayRows.length > DAY_PAGE_SIZE && <div className="print-hide flex items-center justify-between border-t border-[#cfe4f5] p-3"><span className="font-mono text-[10px] text-slate-500">HALAMAN {dayPageSafe} / {dayPageCount}</span><div className="flex gap-1"><button className="sensory-button-outline px-2 py-1 text-[10px]" disabled={dayPageSafe <= 1} onClick={() => setDayPage((p) => Math.max(1, p - 1))}>SEBELUMNYA</button><button className="sensory-button-outline px-2 py-1 text-[10px]" disabled={dayPageSafe >= dayPageCount} onClick={() => setDayPage((p) => Math.min(dayPageCount, p + 1))}>BERIKUTNYA</button></div></div>}
         </article>
       )}
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
+      <div className="mt-6">
         <article className="print-hide border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">GRAFIK HARIAN (7 HARI)</h2><div className="mt-6 flex h-44 items-end justify-between gap-2 border-b border-[#cfe4f5] sm:gap-3">{days.map((d) => { const sales = daily.get(d)?.sales ?? 0; return <div key={d} className="flex flex-1 flex-col items-center gap-2"><i className="w-full bg-[#1784cb]" style={{ height: `${Math.max(4, Math.round((sales / maxSales) * 160))}px` }} /><span className="font-mono text-[8px] sm:text-[9px]">{d.slice(8)}</span></div>; })}</div></article>
-        {period === 'daily' && <article className="border border-[#cfe4f5] bg-white p-5"><h2 className="font-bold">BAHAN MENIPIS</h2>{low.length === 0 ? <p className="py-8 text-center text-xs text-slate-400">Semua bahan aman.</p> : low.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#cfe4f5] py-4"><div><p className="text-xs font-bold">{x.name}</p><p className="font-mono text-[10px] text-zinc-500">{x.current_stock} {x.unit} · min. {x.minimum_stock}</p></div><span className="bg-[#fff1f1] px-2 py-1 font-mono text-[9px] text-[#dc2626]">MENIPIS</span></div>)}</article>}
       </div>
       <article className="print-hide sensory-surface mt-6 p-5">
         <p className="sensory-label text-[#1784cb]">RANGKUMAN TOTAL PENDAPATAN</p>
         <h2 className="mt-1 text-xl font-black">RINGKASAN KEUANGAN</h2>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">{period === 'monthly' ? 'BULAN TERCATAT' : 'TRANSAKSI'}</p><b className="mt-1 block text-2xl text-slate-900">{period === 'monthly' ? monthRows.length : rows.reduce((n, r) => n + r.count, 0)}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENDAPATAN</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthSalesTotal : rows.reduce((n, r) => n + r.sales, 0))}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL COGS</p><b className="mt-1 block text-2xl text-slate-900">{money(period === 'monthly' ? monthCogsTotal : rows.reduce((n, r) => n + r.cogs, 0))}</b></div>
-          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PROFIT</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthProfitTotal : rows.reduce((n, r) => n + r.profit, 0))}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENDAPATAN</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthSalesTotal : allSalesTotal)}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL PENGELUARAN</p><b className="mt-1 block text-2xl text-red-600">{money(period === 'monthly' ? monthExpensesTotal : allExpensesTotal)}</b></div>
+          <div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="font-mono text-[10px] text-slate-500">TOTAL LABA BERSIH</p><b className="mt-1 block text-2xl text-[#1784cb]">{money(period === 'monthly' ? monthLabaTotal : allLabaTotal)}</b></div>
         </div>
       </article>
-      {period === 'daily' && (
-      <article className="print-order-first mt-6 border-2 border-[#1784cb] bg-white p-5">
-        <p className="sensory-label text-[#1784cb]">SIMPLE MODE · {new Date(`${selectedDay}T00:00:00`).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}</p>
-        <h2 className="mt-1 text-xl font-black">PROFIT HARIAN SEDERHANA</h2>
-        <p className="mt-2 text-sm text-slate-500">Pendapatan transaksi dibayar dikurangi pengeluaran pada tanggal yang dipilih.</p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-3"><div className="border border-[#cfe4f5] bg-[#f8fbff] p-4"><p className="sensory-label">PENDAPATAN</p><b className="mt-2 block text-xl text-[#1784cb]">{money(selectedSales)}</b></div><div className="border border-red-200 bg-red-50 p-4"><p className="sensory-label text-red-600">PENGELUARAN</p><b className="mt-2 block text-xl text-red-700">{money(selectedExpense)}</b></div><div className={`border p-4 ${simpleProfit >= 0 ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}><p className="sensory-label">PROFIT SIMPLE</p><b className={`mt-2 block text-xl ${simpleProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{money(simpleProfit)}</b></div></div>
-        <div className="mt-5 border-t border-[#cfe4f5] pt-4"><div className="flex items-baseline justify-between gap-3"><div><p className="sensory-label">DETAIL PENGELUARAN</p><h3 className="mt-1 font-bold">{selectedExpenseItems.length} pengeluaran pada tanggal ini</h3></div><b className="text-sm text-red-700">{money(selectedExpense)}</b></div><div className="mt-3 divide-y divide-[#e5f1fa]">{selectedExpenseItems.length === 0 ? <p className="py-5 text-center text-sm text-slate-400">Tidak ada pengeluaran pada tanggal ini. Pengeluaran otomatis Rp0.</p> : selectedExpenseItems.map((expense) => <div key={expense.id} className="flex items-center justify-between gap-4 py-3 text-sm"><div><b className="block">{expense.name}</b><p className="mt-0.5 font-mono text-[10px] text-slate-500">{expense.category}</p></div><b className="shrink-0 text-red-700">{money(Number(expense.amount))}</b></div>)}</div></div>      </article>
-      )}
-
       {period === 'daily' && (
       <article className="print-order-first mt-6 border border-[#cfe4f5] bg-white p-5">
         <p className="sensory-label text-[#1784cb]">DAFTAR TRANSAKSI</p>

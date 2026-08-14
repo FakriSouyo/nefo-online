@@ -64,21 +64,35 @@
   /* Keep tables neat on paper. */
   table {
     width: 100%;
+    min-width: 0 !important; /* let wide report tables shrink to the page */
     border-collapse: collapse;
+  }
+
+  /* Never clip horizontally-scrolling report cards when printing. */
+  .overflow-x-auto {
+    overflow: visible !important;
   }
 
   th,
   td {
     border: 1px solid #ddd;
-    padding: 6px;
+    padding: 4px;
     text-align: left;
     color: #000 !important;
+  }
+
+  /* Repeat the header row on every page and never cut a row in half. */
+  thead {
+    display: table-header-group;
+  }
+  tr {
+    page-break-inside: avoid;
   }
 
   .page-break-before { page-break-before: always; }
   .page-break-after { page-break-after: always; }
   .no-page-break { page-break-inside: avoid; }
 
-  /* Pull the "PROFIT HARIAN SEDERHANA" + transaction list to the top. */
+  /* Pull the transaction list to the top in print. */
   .print-order-first { order: -1 !important; }
 }

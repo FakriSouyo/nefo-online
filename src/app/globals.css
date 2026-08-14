@@ -18,6 +18,62 @@ code, pre, .font-mono, .sensory-label { font-family: var(--font-geist-mono), ui-
   .sensory-label { @apply font-mono text-[10px] font-bold uppercase tracking-[.18em] text-slate-500; }
 }
 
+/* ------------------------------------------------------------------ */
+/* Dark mode — screen only, so printed PDF reports stay light.         */
+/* Toggled by adding the `dark` class to <html> (see page.tsx).         */
+/* ------------------------------------------------------------------ */
+@media screen {
+  html.dark { color-scheme: dark; }
+  html.dark body { background: #0b1220; color: #e6edf7; }
+
+  /* Surfaces */
+  html.dark .bg-white { background-color: #111a2c !important; }
+  html.dark .bg-white\/95 { background-color: rgba(17, 26, 44, 0.95) !important; }
+  html.dark .bg-\[\#f6faff\] { background-color: #0b1220 !important; }
+  html.dark .bg-\[\#cfe4f5\] { background-color: #26355a !important; }
+  html.dark .bg-\[\#f1f8fe\] { background-color: #1b2a47 !important; }
+  html.dark .hover\:bg-\[\#f1f8fe\]:hover { background-color: #1b2a47 !important; }
+  html.dark .bg-\[\#eaf6fe\] { background-color: #17304d !important; }
+  html.dark .bg-\[\#f8fbff\] { background-color: #16223c !important; }
+  html.dark .bg-\[\#f2f8fd\] { background-color: #16223c !important; }
+  html.dark .bg-\[\#eef7fd\] { background-color: #16223c !important; }
+  html.dark .bg-\[\#eff8ff\] { background-color: #16223c !important; }
+  html.dark .bg-\[\#fff1f1\] { background-color: #3b1d26 !important; }
+  html.dark .bg-zinc-100 { background-color: #1e293b !important; }
+  html.dark .bg-red-50 { background-color: #3b1d26 !important; }
+  html.dark .bg-red-100 { background-color: #48222a !important; }
+  html.dark .bg-emerald-50 { background-color: #12291f !important; }
+  html.dark .bg-emerald-100 { background-color: #143026 !important; }
+
+  /* Borders */
+  html.dark .border-\[\#cfe4f5\] { border-color: #26355a !important; }
+  html.dark .border-\[\#e5f1fa\] { border-color: #1e2c48 !important; }
+  html.dark .border-\[\#eef5fc\] { border-color: #1e2c48 !important; }
+  html.dark .border-\[\#eff6fb\] { border-color: #1e2c48 !important; }
+  html.dark .divide-\[\#cfe4f5\] > :not([hidden]) ~ :not([hidden]) { border-color: #26355a !important; }
+  html.dark .divide-\[\#e5f1fa\] > :not([hidden]) ~ :not([hidden]) { border-color: #1e2c48 !important; }
+  html.dark .divide-\[\#eef5fc\] > :not([hidden]) ~ :not([hidden]) { border-color: #1e2c48 !important; }
+  html.dark .border-red-200 { border-color: #5f2a2a !important; }
+  html.dark .border-emerald-200 { border-color: #1f4a38 !important; }
+
+  /* Text */
+  html.dark .text-slate-900 { color: #e6edf7 !important; }
+  html.dark .text-slate-800 { color: #d3dcec !important; }
+  html.dark .text-slate-700 { color: #c3cfe2 !important; }
+  html.dark .text-slate-600 { color: #a8b6cc !important; }
+  html.dark .text-slate-500 { color: #8fa0ba !important; }
+  html.dark .text-slate-400 { color: #74849e !important; }
+  html.dark .text-zinc-500 { color: #8fa0ba !important; }
+  html.dark .text-red-600 { color: #f87171 !important; }
+  html.dark .text-red-700 { color: #f87171 !important; }
+  html.dark .text-emerald-700 { color: #34d399 !important; }
+
+  /* Sensory components */
+  html.dark .sensory-surface { background-color: #111a2c !important; box-shadow: none !important; }
+  html.dark .sensory-button-outline { background-color: #111a2c !important; border-color: #26355a !important; }
+  html.dark .sensory-button-outline:hover { background-color: #1b2a47 !important; }
+}
+
 @media print {
   @page { margin: 14mm; size: A4; }
   body { background: #fff; color: #0d1b2a; font-size: 11px; }
