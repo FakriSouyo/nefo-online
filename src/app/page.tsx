@@ -201,7 +201,7 @@ export default function Home(): React.ReactElement {
       </div>
       {view === 'pos' && (
         <>
-          <div className="hidden lg:block fixed right-[max(1.5rem,calc((100vw-95rem)/2))] top-[5.5rem] w-[340px]">
+          <div className="hidden lg:block fixed right-[max(1.5rem,calc((100vw-95rem)/2))] top-[5.5rem] bottom-0 overflow-hidden w-[340px]">
             <Cart cart={cart} total={total} method={method} setMethod={setMethod} cash={cash} setCash={setCash} cashValue={cashValue} saving={saving} changeQty={changeQty} checkout={checkout} saveWaitingOrder={saveWaitingOrder} waitingOrders={waitingOrders} orderItems={orderItems} onPayWaiting={payWaitingOrder} onCancelWaiting={cancelWaitingOrder} play={play} clear={() => setCart([])} close={() => setCartOpen(false)} />
           </div>
           {cart.length > 0 && <button onClick={() => { play('tap'); setCartOpen(true); }} className="fixed bottom-16 right-4 z-20 flex items-center gap-2 border-2 border-[#1784cb] bg-white px-4 py-2.5 shadow-lg lg:hidden"><span className="grid size-5 place-items-center rounded-full bg-[#1784cb] font-mono text-[10px] font-bold text-white">{cart.reduce((n, x) => n + x.quantity, 0)}</span><span className="sensory-label hidden sm:block">TOTAL</span><b className="text-lg text-[#1784cb]">{money(total)}</b><ShoppingBag className="text-[#1784cb]" /></button>}
@@ -274,7 +274,7 @@ function Cart({ cart, total, method, setMethod, cash, setCash, cashValue, saving
   const [tab, setTab] = useState<'kasir' | 'tunggu'>('kasir');
   useEffect(() => { if (tab === 'tunggu' && waitingOrders.length === 0) setTab('kasir'); }, [tab, waitingOrders.length]);
   return (
-    <aside className="sensory-surface flex min-h-[420px] flex-col p-5">
+    <aside className="sensory-surface flex h-full max-h-[85dvh] flex-col p-5">
       <header className="flex items-center justify-between gap-2 border-b border-[#cfe4f5] pb-4">
         <div className="flex gap-1.5">
           <button onClick={() => { play('tap'); setTab('kasir'); }} className={tab === 'kasir' ? 'sensory-button px-4 py-2 text-xs' : 'sensory-button-outline px-4 py-2 text-xs'}>KASIR</button>
@@ -283,11 +283,11 @@ function Cart({ cart, total, method, setMethod, cash, setCash, cashValue, saving
         <div className="flex gap-2"><button className="sensory-button-outline lg:hidden" onClick={close}><X className="size-3" /></button>{tab === 'kasir' && <button className="sensory-button-outline" onClick={clear}>HAPUS</button>}</div>
       </header>
       {tab === 'tunggu' ? (
-        <div className="flex-1 overflow-auto py-3">
+        <div className="flex-1 min-h-0 overflow-y-auto py-3">
           {waitingOrders.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Belum ada pesanan tunggu.</p> : <div className="space-y-2">{waitingOrders.map((order) => <WaitingOrderPayment key={order.id} order={order} items={orderItems.filter((item) => item.order_id === order.id)} saving={saving} onPay={onPayWaiting} onCancel={onCancelWaiting} />)}</div>}
         </div>
       ) : (
-        <div className="flex-1 py-3">{cart.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Pilih menu untuk memulai pesanan.</p> : cart.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#e3f0fa] py-3"><div><b className="text-sm">{x.name}</b><p className="text-xs text-[#1784cb]">{money(Number(x.selling_price))}</p></div><div className="flex items-center gap-2"><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, -1)}>-</button><b>{x.quantity}</b><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, 1)}>+</button></div></div>)}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto py-3">{cart.length === 0 ? <p className="py-10 text-center text-sm text-slate-400">Pilih menu untuk memulai pesanan.</p> : cart.map((x) => <div key={x.id} className="flex items-center justify-between border-b border-[#e3f0fa] py-3"><div><b className="text-sm">{x.name}</b><p className="text-xs text-[#1784cb]">{money(Number(x.selling_price))}</p></div><div className="flex items-center gap-2"><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, -1)}>-</button><b>{x.quantity}</b><button className="sensory-button-outline px-2" onClick={() => changeQty(x.id, 1)}>+</button></div></div>)}</div>
       )}
       {tab === 'kasir' && <footer className="border-t-2 border-[#1784cb] pt-4">
         <div className="flex justify-between"><span className="sensory-label">TOTAL</span><b className="text-2xl text-[#1784cb]">{money(total)}</b></div>
