@@ -58,7 +58,28 @@ export default function Home(): React.ReactElement {
   const { playSound } = useSensoryUI();
   const play = useCallback((kind: SoundKind, volume = 0.55) => { void playSound(SOUND_ROLES[kind], { volume }); }, [playSound]);
 
-  useEffect(() => { if (!supabase) { setReady(true); return; } void supabase.auth.getSession().then(({ data }) => { setSession(data.session); setReady(true); }); const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next)); return () => data.subscription.unsubscribe(); }, []);
+  useEffect(() => {
+    if (!supabase) { setReady(true); return; }
+    let cancelled = false;
+    // Restore the persisted session. If restoring fails (e.g. a stale or
+    // clock-skewed JWT from a previous session), do not trust it and fall
+    // through to a clean login instead of a dead "logged in" state.
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (cancelled) return;
+      if (!error) setSession(data.session);
+      setReady(true);
+    });
+    const { data } = supabase.auth.onAuthStateChange((event, next) => {
+      setSession(next);
+      // Token refresh failed / session dropped — usually a stored JWT that is
+      // invalid (expired, or "issued at future" from device/server clock skew).
+      // Purge it so the app recovers to the login screen instead of freezing.
+      if (event === 'TOKEN_REFRESH_FAILED' || (event === 'SIGNED_OUT' && !next)) {
+        void supabase.auth.signOut();
+      }
+    });
+    return () => { cancelled = true; data.subscription.unsubscribe(); };
+  }, []);
   const pushToast = useCallback((kind: ToastItem['kind'], title: string, body?: string) => {
     const id = ++toastId.current;
     setToasts((list) => [...list.slice(-2), { id, kind, title, body }]);
@@ -71,7 +92,7 @@ export default function Home(): React.ReactElement {
   function navigate(next: View): void { play('tap'); setView(next); setCartOpen(false); }
   function add(product: Product): void { play('tap'); setCart((current) => current.some((line) => line.id === product.id) ? current.map((line) => line.id === product.id ? { ...line, quantity: line.quantity + 1 } : line) : [...current, { ...product, quantity: 1 }]); }
   function changeQty(id: number, step: number): void { play('tap'); setCart((current) => current.flatMap((line) => line.id !== id ? [line] : line.quantity + step > 0 ? [{ ...line, quantity: line.quantity + step }] : [])); }
-  async function login(event: React.FormEvent): Promise<void> { event.preventDefault(); if (!supabase) return; setError(null); const { error: failure } = await supabase.auth.signInWithPassword({ email, password }); if (failure) { play('error'); setError('Email atau password tidak valid.'); } }
+  async function login(event: React.FormEvent): Promise<void> { event.preventDefault(); if (!supabase) return; setError(null); const { error: failure } = await supabase.auth.signInWithPassword({ email, password }); if (failure) { play('error'); setError(failure.message && failure.message.length > 0 ? failure.message : 'Email atau password tidak valid.'); } }
   async function checkout(): Promise<void> { if (!supabase || !cart.length || (method === 'cash' && cashValue < total)) return; setSaving(true); setError(null); const orderNumber = `NEFO-${Date.now()}`; const { error: failure } = await supabase.rpc('checkout_order', { p_order_number: orderNumber, p_items: cart.map((line) => ({ product_id: line.id, quantity: line.quantity })), p_method: method, p_cash_received: method === 'cash' ? cashValue : null, p_discount: 0 }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('success', 'Pembayaran berhasil', `${orderNumber} · ${method.toUpperCase()} · ${money(total)}`); setCart([]); setCash(''); setCartOpen(false); void refresh(); }
   async function saveWaitingOrder(): Promise<void> { if (!supabase || !cart.length) return; setSaving(true); setError(null); const orderNumber = `NEFO-${Date.now()}`; const { error: failure } = await supabase.rpc('create_waiting_order', { p_order_number: orderNumber, p_items: cart.map((line) => ({ product_id: line.id, quantity: line.quantity })), p_discount: 0 }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('info', 'Pesanan disimpan sebagai tunggu', `${orderNumber} · ${money(total)}`); setCart([]); setCash(''); setCartOpen(false); void refresh(); }
   async function payWaitingOrder(order: Order, paymentMethod: 'cash' | 'qris', received?: number): Promise<void> { if (!supabase || (paymentMethod === 'cash' && (received ?? 0) < Number(order.total))) return; setSaving(true); setError(null); const { error: failure } = await supabase.rpc('pay_waiting_order', { p_order_id: order.id, p_method: paymentMethod, p_cash_received: paymentMethod === 'cash' ? received : null }); setSaving(false); if (failure) { play('error'); setError(failure.message); return; } play('success'); pushToast('success', 'Pembayaran berhasil', `${order.order_number} · ${paymentMethod.toUpperCase()}`); void refresh(); }
@@ -245,7 +266,7 @@ function PosView({ categories, products, selected, setSelected, search, setSearc
       <h1 className="mt-2 text-3xl font-black">BUAT PESANAN</h1>
       <label className="mt-6 flex items-center gap-2 border-y border-[#cfe4f5] py-4"><Search className="size-4 text-[#1784cb]" /><input className="w-full bg-transparent outline-none" placeholder="Cari menu..." value={search} onChange={(e) => setSearch(e.target.value)} /></label>
       <div className="my-5 flex gap-1.5 overflow-x-auto pb-1"><button onClick={() => setSelected(null)} className={`${selected === null ? 'sensory-button' : 'sensory-button-outline'} shrink-0 whitespace-nowrap px-3 py-2 text-[10px]`}>SEMUA</button>{categories.map((c) => <button key={c.id} onClick={() => setSelected(c.id)} className={`${selected === c.id ? 'sensory-button' : 'sensory-button-outline'} shrink-0 whitespace-nowrap px-3 py-2 text-[10px]`}>{c.name}</button>)}</div>
-      <div className="grid grid-cols-3 gap-1 border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-6">{products.map((p) => <button key={p.id} onClick={() => add(p)} className="group bg-white px-3 py-2.5 text-left hover:bg-[#eff8ff]"><b className="block truncate text-[13px] leading-tight">{p.name}</b><span className="mt-1 block text-[13px] font-black text-[#1784cb]">{money(Number(p.selling_price))}</span></button>)}</div>
+      <div className="grid grid-cols-2 gap-1.5 border border-[#cfe4f5] bg-[#cfe4f5] sm:grid-cols-3 lg:grid-cols-4">{products.map((p) => <button key={p.id} onClick={() => add(p)} className="group bg-white px-3.5 py-3 text-left hover:bg-[#eff8ff]"><b className="block truncate text-sm leading-tight">{p.name}</b><span className="mt-1 block text-sm font-black text-[#1784cb]">{money(Number(p.selling_price))}</span></button>)}</div>
       {products.length === 0 && <p className="sensory-surface p-8 text-center text-sm text-slate-500">Belum ada menu aktif untuk ditampilkan.</p>}
     </section>
   );

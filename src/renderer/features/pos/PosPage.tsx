@@ -314,7 +314,7 @@ function MenuGrid({ menus }: MenuGridProps): JSX.Element {
   }
 
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
       {menus.map((menu) => {
         const inCart = quantitiesById.get(menu.id) ?? 0;
         const showError = tileError?.id === menu.id;
