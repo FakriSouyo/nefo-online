@@ -314,7 +314,7 @@ function MenuGrid({ menus }: MenuGridProps): JSX.Element {
   }
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-6">
       {menus.map((menu) => {
         const inCart = quantitiesById.get(menu.id) ?? 0;
         const showError = tileError?.id === menu.id;
@@ -322,22 +322,22 @@ function MenuGrid({ menus }: MenuGridProps): JSX.Element {
           <div key={menu.id} className="flex flex-col">
             <button
               type="button"
-              className="btn btn-outline h-auto flex-col items-stretch justify-between gap-1 px-4 py-3 text-left normal-case"
+              className="btn btn-outline h-auto flex-col items-stretch justify-between gap-0.5 px-2.5 py-2 text-left normal-case"
               onClick={() => handleTap(menu)}
               aria-label={`Add ${menu.name} to cart`}
             >
-              <span className="flex items-start justify-between gap-2">
-                <span className="font-medium">{menu.name}</span>
+              <span className="flex items-start justify-between gap-1">
+                <span className="truncate text-sm font-medium">{menu.name}</span>
                 {inCart > 0 && (
                   <span
-                    className="badge badge-primary badge-sm"
+                    className="badge badge-primary badge-sm shrink-0"
                     aria-label={`${inCart} in cart`}
                   >
                     {inCart}
                   </span>
                 )}
               </span>
-              <span className="text-sm opacity-70">
+              <span className="text-xs opacity-70">
                 {formatMoney(menu.price)}
               </span>
             </button>
