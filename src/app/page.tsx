@@ -70,13 +70,11 @@ export default function Home(): React.ReactElement {
       setReady(true);
     });
     const { data } = supabase.auth.onAuthStateChange((event, next) => {
+      // On every auth change (including SIGNED_OUT when a stale/clock-skewed
+      // session is dropped) just mirror the incoming session. A dropped
+      // session resolves to `null`, which drops the user to the login screen
+      // instead of leaving them stuck on a dead token.
       setSession(next);
-      // Token refresh failed / session dropped — usually a stored JWT that is
-      // invalid (expired, or "issued at future" from device/server clock skew).
-      // Purge it so the app recovers to the login screen instead of freezing.
-      if (event === 'TOKEN_REFRESH_FAILED' || (event === 'SIGNED_OUT' && !next)) {
-        void supabase.auth.signOut();
-      }
     });
     return () => { cancelled = true; data.subscription.unsubscribe(); };
   }, []);
